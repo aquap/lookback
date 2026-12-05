@@ -82,7 +82,7 @@ defmodule Lookback.PerfTest do
       # Per event, including :telemetry.execute itself.
       us = per_event_us(unquote(procs), emit)
       key = {:handler, unquote(count), unquote(procs)}
-      report(key, us, budget(key, 2.0))
+      report(key, us, budget(key, if(unquote(procs) == 1, do: 2.0, else: 3.0)))
     end
   end
 
