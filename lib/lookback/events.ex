@@ -1,9 +1,13 @@
 defmodule Lookback.Events do
   @moduledoc false
-  # events.log: the markers drawn on charts. Append-only; each record is
+  # events.log: the markers drawn on charts. A 6-byte header, "LKBE" and a
+  # version :: u16, then append-only records of
   #   length :: u16 | term | crc32 :: u32
   # with term {at, kind, data}. Kinds are stored as integers, so reading the
   # file never creates an atom.
+
+  @magic "LKBE"
+  @version 1
 
   @kinds [boot: 1, deploy: 2, restart: 3, migration: 4, mark: 5, warning: 6]
 
@@ -25,17 +29,29 @@ defmodule Lookback.Events do
   def fits?(event), do: byte_size(encode(event)) <= 0xFFFF
 
   @doc """
-  Reads every valid record, stopping at a torn or corrupt tail. A record that
-  is intact but cannot be decoded, such as one naming an atom the running code
-  does not have, is skipped.
+  Reads the log, creating it with its header when absent. Returns `{:ok,
+  events}`, or `{:error, {:unknown_version, v}}` for a log written by another
+  format version, which is left untouched. A log without the header predates
+  versioning and is started afresh.
   """
-  def read(dir) do
-    case File.read(path(dir)) do
-      {:ok, bin} -> decode(bin, [])
-      {:error, _} -> []
+  def open(dir) do
+    path = path(dir)
+
+    case File.read(path) do
+      {:ok, <<@magic, @version::little-16, records::binary>>} ->
+        {:ok, decode(records, [])}
+
+      {:ok, <<@magic, version::little-16, _::binary>>} ->
+        {:error, {:unknown_version, version}}
+
+      _absent_or_unversioned ->
+        with :ok <- File.write(path, <<@magic, @version::little-16>>), do: {:ok, []}
     end
   end
 
+  # Decodes records, stopping at a torn or corrupt tail. A record that is
+  # intact but cannot be decoded, such as one naming an atom the running code
+  # does not have, is skipped.
   defp decode(<<n::little-16, bin::binary-size(n), crc::little-32, rest::binary>>, acc) do
     with {:crc, true} <- {:crc, :erlang.crc32(bin) == crc},
          {at, kind, data} when is_integer(at) and is_map(data) <- safe(bin),

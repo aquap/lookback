@@ -73,6 +73,14 @@ defmodule Lookback.Flusher do
       groups: groups,
       handlers: handlers,
       series: %{},
+      # Last time each known series had an event: from file mtimes at boot,
+      # then from closed minutes. The caps count series seen within :quiet.
+      seen: %{},
+      # Handler keys registered with a series folded into "other"; forgotten
+      # daily so that a value can take a slot that has freed since.
+      folded: [],
+      # Whether events are appended to events.log.
+      events_log?: false,
       # Start of the minute currently being recorded, and a closed half still
       # waiting for its grace period.
       open: div(System.os_time(:second), 60) * 60,
@@ -105,6 +113,7 @@ defmodule Lookback.Flusher do
     otp_app = Keyword.fetch!(opts, :otp_app)
     root = Keyword.get_lazy(opts, :path, fn -> :filename.basedir(:user_data, "lookback") end)
     app_dir = Enum.join([otp_app | List.wrap(opts[:instance])], "-")
+    tiers = Keyword.get(opts, :tiers, @tiers)
 
     %{
       name: Keyword.fetch!(opts, :name),
@@ -114,11 +123,19 @@ defmodule Lookback.Flusher do
       metrics:
         Keyword.get_lazy(opts, :metrics, fn -> Lookback.Metrics.default(otp_app) end) ++
           if(opts[:host_metrics], do: Lookback.Host.metrics(), else: []),
-      tiers: Keyword.get(opts, :tiers, @tiers),
+      tiers: tiers,
+      quiet: quiet(tiers),
       max_series: Keyword.get(opts, :max_series, 300),
       max_series_per_metric: Keyword.get(opts, :max_series_per_metric, 50),
       repos: if(Keyword.get(opts, :migrations, true), do: Migrations.repos(otp_app), else: [])
     }
+  end
+
+  # A value with no event for the span of the tier before the coarsest (30 days
+  # by default) gives up its cap slot.
+  defp quiet(tiers) do
+    {step, length} = Enum.at(tiers, -2, List.last(tiers))
+    step * length
   end
 
   # Specs grouped by event, then by shared tags: %{gid => {event, tags, tag_values, specs}}.
@@ -164,13 +181,35 @@ defmodule Lookback.Flusher do
       {:error, reason} -> warn(state, :storage_unwritable, %{path: dir, reason: reason})
     end
 
+    {state, log} =
+      case Events.open(dir) do
+        {:ok, log} ->
+          {%{state | events_log?: true}, log}
+
+        {:error, reason} ->
+          Logger.warning(
+            "Lookback cannot use events.log (#{inspect(reason)}); markers are kept in memory until the next boot"
+          )
+
+          {state, []}
+      end
+
     if ephemeral?(dir), do: warn(state, :ephemeral_path, %{path: dir})
 
-    for {:ok, header} <- Store.File.headers(dir) do
-      :ets.insert(state.meta, {{:series, header.id}, header})
-    end
+    seen =
+      for {:ok, header} <- Store.File.headers(dir), into: %{} do
+        :ets.insert(state.meta, {{:series, header.id}, header})
+        {header.id, mtime(Store.File.path(dir, header.id))}
+      end
 
-    open(state, Events.read(dir))
+    open(%{state | seen: seen}, log)
+  end
+
+  defp mtime(path) do
+    case File.stat(path, time: :posix) do
+      {:ok, %{mtime: t}} -> t
+      {:error, _} -> 0
+    end
   end
 
   defp open(state, log) do
@@ -189,7 +228,7 @@ defmodule Lookback.Flusher do
   end
 
   defp record_events(state, events) do
-    if match?({Store.File, _}, state.config.store), do: Events.append(state.config.dir, events)
+    if state.events_log?, do: Events.append(state.config.dir, events)
 
     for {_at, kind, data} = event <- events do
       insert_event(state, event)
@@ -351,6 +390,14 @@ defmodule Lookback.Flusher do
     state = with %{pending: {minute, half}} <- state, do: close(state, minute, half)
     # The open minute and the open coarse buckets are written as partial rows.
     state = close(state, state.open, flip(state), true)
+
+    # Every registered series was just written; its mtime goes back to its
+    # last event, which is what the next boot reads as last seen.
+    if match?({Store.File, _}, state.config.store) do
+      for {_, %{header: %{id: id}}} <- state.series,
+          do: File.touch(Store.File.path(state.config.dir, id), state.seen[id])
+    end
+
     # Each erase runs a global GC scan: ~0.15 ms per key, measured.
     for {key} <- :ets.tab2list(state.series_table), do: forget(state, key)
   end
@@ -413,6 +460,7 @@ defmodule Lookback.Flusher do
 
     :ets.insert(state.series_table, {key})
     :persistent_term.put({Recorder, state.series_table, key}, entries)
+    state = if :other in statuses, do: update_in(state.folded, &[key | &1]), else: state
 
     if :disabled in statuses, do: update_in(state.disabled, &[key | &1]), else: state
   end
@@ -431,11 +479,11 @@ defmodule Lookback.Flusher do
       Map.has_key?(state.series, key) ->
         {{state.series[key].refs, :ok}, state}
 
-      # A value that already has a file keeps it, whatever the caps say now.
-      :ets.member(state.meta, {:series, Series.id(spec.metric, tags)}) ->
+      # A value seen within the quiet period still holds its slot.
+      Map.get(state.seen, Series.id(spec.metric, tags), 0) >= quiet_since(state) ->
         create(state, key, spec, tags, scale)
 
-      length(stored(state)) >= state.config.max_series ->
+      length(active(state)) >= state.config.max_series ->
         overflow(state, spec, tags, scale, :global_cap)
 
       Map.keys(tags) -- @known != [] and
@@ -447,15 +495,20 @@ defmodule Lookback.Flusher do
     end
   end
 
-  # The series the caps count: those in the store under a current definition,
-  # without the "other" series. Files outlive the Flusher, so the caps hold
-  # across restarts; a series leaves the count when age_out deletes its file.
-  defp stored(state) do
+  # The series the caps count: those under a current definition, other than
+  # "other", that have had an event within the quiet period. Last seen
+  # survives restarts in file mtimes, so the caps hold across them.
+  defp active(state) do
+    since = quiet_since(state)
+
     for h <- Lookback.headers(state.config.name),
         h.definition_hash in state.hashes,
         not other?(h.tags),
+        Map.get(state.seen, h.id, 0) >= since,
         do: h
   end
+
+  defp quiet_since(state), do: state.open - state.config.quiet
 
   defp other?(tags), do: tags != %{} and Enum.all?(tags, fn {_, v} -> v == "other" end)
 
@@ -465,7 +518,7 @@ defmodule Lookback.Flusher do
   defp metric_count(state, spec) do
     hash = Series.definition_hash(spec.metric)
     known = Enum.map(@known, &to_string/1)
-    Enum.count(stored(state), &(&1.definition_hash == hash and Map.keys(&1.tags) -- known != []))
+    Enum.count(active(state), &(&1.definition_hash == hash and Map.keys(&1.tags) -- known != []))
   end
 
   # Folds the metric's new keys into its "other" series.
@@ -490,9 +543,10 @@ defmodule Lookback.Flusher do
         {counters, atomics} = Recorder.new_arrays(spec)
         refs = {counters, atomics, scale, header.id}
 
-        entry = %{spec: spec, header: header, refs: refs, aggs: nil, last: nil}
+        entry = %{spec: spec, header: header, refs: refs, aggs: nil, last: nil, events?: false}
 
-        {{refs, :ok}, put_in(state.series[key], entry)}
+        state = put_in(state.series[key], entry)
+        {{refs, :ok}, put_in(state.seen[header.id], state.open)}
 
       {:error, _} ->
         # The handler skips this series until the group key is retried next minute.
@@ -550,10 +604,11 @@ defmodule Lookback.Flusher do
 
     Enum.each(state.disabled, &forget(state, &1))
     :ets.insert(state.meta, {:closed, minute})
+    seen = for {_, %{events?: true, header: h}} <- series, into: state.seen, do: {h.id, minute}
 
-    %{state | series: Map.new(series), pending: nil, disabled: []}
+    %{state | series: Map.new(series), seen: seen, pending: nil, disabled: []}
     |> check_migrations(minute)
-    |> age_out(minute)
+    |> daily(minute)
   end
 
   # Hourly, and as soon as a repo is running, read schema_migrations in a task
@@ -573,24 +628,52 @@ defmodule Lookback.Flusher do
 
   defp check_migrations(state, _minute), do: state
 
-  # Once a day, deletes the files of series that have not been written for
-  # longer than their longest tier: every row in them is older than any chart
-  # shows. This removes dropped definitions and frees the cap slots of tag
-  # values that have stopped.
-  defp age_out(%{config: %{store: {Store.File, _}}} = state, minute)
-       when state.aged_on != div(minute, 86_400) do
-    for {{:series, id}, header} <- :ets.match_object(state.meta, {{:series, :_}, :_}),
-        path = Store.File.path(state.config.dir, id),
-        {:ok, %{mtime: mtime}} <- [File.stat(path, time: :posix)],
-        minute - mtime > Enum.max(Enum.map(header.tiers, &(&1.step * &1.length))) do
-      File.rm(path)
-      :ets.delete(state.meta, {:series, id})
-    end
+  # Once a day: keys folded into "other" are forgotten, so their next event
+  # registers again and takes a slot if one has freed; and files are aged out.
+  defp daily(%{aged_on: day} = state, minute) when day == div(minute, 86_400), do: state
 
-    %{state | aged_on: div(minute, 86_400)}
+  defp daily(state, minute) do
+    Enum.each(state.folded, &forget(state, &1))
+    state = %{state | folded: [], aged_on: div(minute, 86_400)}
+    if match?({Store.File, _}, state.config.store), do: age_out(state, minute), else: state
   end
 
-  defp age_out(state, _minute), do: state
+  # Deletes series files not written for longer than their longest tier, so
+  # every row in them is past retention. Works from the directory listing, so
+  # a file whose header cannot be read, such as one from a newer format
+  # version, expires as well, measured against the configured tiers.
+  defp age_out(state, minute) do
+    dir = Path.join(state.config.dir, "series")
+
+    files =
+      case File.ls(dir) do
+        {:ok, files} -> files
+        {:error, _} -> []
+      end
+
+    gone =
+      for file <- files,
+          Path.extname(file) == ".lkb",
+          id = Path.rootname(file),
+          path = Path.join(dir, file),
+          minute - mtime(path) > retention(state, id) do
+        File.rm(path)
+        :ets.delete(state.meta, {:series, id})
+        id
+      end
+
+    %{state | seen: Map.drop(state.seen, gone)}
+  end
+
+  defp retention(state, id) do
+    tiers =
+      case :ets.lookup(state.meta, {:series, id}) do
+        [{_, header}] -> Enum.map(header.tiers, &{&1.step, &1.length})
+        [] -> state.config.tiers
+      end
+
+    tiers |> Enum.map(fn {step, length} -> step * length end) |> Enum.max()
+  end
 
   defp close_series(state, %{aggs: nil} = entry, minute, half, final?) do
     close_series(state, %{entry | aggs: rebuild(state, entry, minute)}, minute, half, final?)
@@ -628,7 +711,7 @@ defmodule Lookback.Flusher do
           else: {rows, Map.put(aggs, step, {start, agg})}
       end)
 
-    {rows, %{entry | aggs: aggs, last: bucket.last}}
+    {rows, %{entry | aggs: aggs, last: bucket.last, events?: bucket.count > 0}}
   end
 
   defp clamped?(%{min: min, max: max}, {low, gamma, buckets}) when min != nil,

@@ -42,6 +42,8 @@ defmodule Lookback.SecurityTest do
     Flusher.tick(Lookback, at: minute)
   end
 
+  defp labels, do: Lookback.headers() |> Enum.map(& &1.tags) |> Enum.sort()
+
   defp handler_keys do
     Enum.count(:persistent_term.get(), &match?({{Lookback.Recorder, _, {_, _}}, _}, &1))
   end
@@ -161,22 +163,64 @@ defmodule Lookback.SecurityTest do
              )
     end
 
-    test "a value unwritten for longer than the longest tier frees its slot", %{tmp_dir: dir} do
+    test "a value with no event for 30 days frees its slot; its file is kept", %{tmp_dir: dir} do
+      start(dir, [counter("test.op.count", tags: [:user])], max_series_per_metric: 1)
+      minute = div(System.os_time(:second), 60) * 60
+      Flusher.tick(Lookback, at: minute)
+      event(%{user: "early"})
+      event(%{user: "early"})
+      Flusher.tick(Lookback, at: minute + 60)
+
+      # The slot is held, so "late" is folded into other.
+      capture_log(fn -> event(%{user: "late"}) end)
+      assert labels() == [%{"user" => "early"}, %{"user" => "other"}]
+
+      # 31 days on, the daily pass reopens folded keys and "late" takes the slot.
+      Flusher.tick(Lookback, at: minute + 31 * 86_400)
+      event(%{user: "late"})
+
+      assert labels() == [%{"user" => "early"}, %{"user" => "late"}, %{"user" => "other"}]
+      assert length(Path.wildcard(Path.join(dir, "lookback/series/*.lkb"))) == 3
+    end
+
+    test "last seen survives a restart in the file's mtime", %{tmp_dir: dir} do
       metrics = [counter("test.op.count", tags: [:user])]
       start(dir, metrics, max_series_per_metric: 1)
+      minute = div(System.os_time(:second), 60) * 60 - 40 * 86_400
+      Flusher.tick(Lookback, at: minute)
+      event(%{user: "old"})
+      event(%{user: "old"})
+      Flusher.tick(Lookback, at: minute + 60)
+      stop_supervised!(TestApp.Telemetry)
+
+      [file] = Path.wildcard(Path.join(dir, "lookback/series/*.lkb"))
+      assert File.stat!(file, time: :posix).mtime == minute
+
+      # Last seen 40 days ago, so the slot is free after the restart.
+      start(dir, metrics, max_series_per_metric: 1)
+      event(%{user: "new"})
+      assert labels() == [%{"user" => "new"}, %{"user" => "old"}]
+    end
+
+    test "a file unwritten for longer than its longest tier is deleted, readable or not",
+         %{tmp_dir: dir} do
+      start(dir, [counter("test.op.count", tags: [:user])])
       event(%{user: "gone"})
       stop_supervised!(TestApp.Telemetry)
 
-      now = System.os_time(:second)
       [file] = Path.wildcard(Path.join(dir, "lookback/series/*.lkb"))
-      File.touch!(file, now - 401 * 86_400)
+      <<"LKBK", 1::little-16, rest::binary>> = File.read!(file)
+      newer = Path.join(Path.dirname(file), String.duplicate("a", 32) <> ".lkb")
+      File.write!(newer, <<"LKBK", 2::little-16, rest::binary>>)
+      now = System.os_time(:second)
+      for f <- [file, newer], do: File.touch!(f, now - 401 * 86_400)
 
-      start(dir, metrics, max_series_per_metric: 1)
+      start(dir, [counter("test.op.count", tags: [:user])])
       Flusher.tick(Lookback, at: div(now, 60) * 60)
-      event(%{user: "new"})
 
       refute File.exists?(file)
-      assert [%{tags: %{"user" => "new"}}] = Lookback.headers()
+      refute File.exists?(newer)
+      assert Lookback.headers() == []
     end
   end
 
