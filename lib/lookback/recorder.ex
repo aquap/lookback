@@ -127,9 +127,9 @@ defmodule Lookback.Recorder do
   defp groups([{gid, tags, tag_values, specs, ops} | rest], m, md, p, config) do
     tuple = tag_tuple(tags, tag_values, md)
 
-    case :ets.lookup(config.series, {gid, tuple}) do
-      [{_, entries}] -> rec(ops, 0, entries, m, md, p, config.last)
-      [] -> miss(gid, tuple, specs, ops, m, md, p, config)
+    case :persistent_term.get({__MODULE__, config.series, {gid, tuple}}, nil) do
+      nil -> miss(gid, tuple, specs, ops, m, md, p, config)
+      entries -> rec(ops, 0, entries, m, md, p, config.last)
     end
 
     groups(rest, m, md, p, config)
@@ -200,13 +200,13 @@ defmodule Lookback.Recorder do
   # A group whose metrics are all at their cap folds new keys into "other"
   # without a call to the Flusher.
   defp miss(gid, tuple, specs, ops, m, md, p, config) do
-    case :ets.lookup(config.series, {:full, gid}) do
-      [{_, entries}] ->
-        rec(ops, 0, entries, m, md, p, config.last)
-
-      [] ->
+    case :persistent_term.get({__MODULE__, config.series, {:full, gid}}, nil) do
+      nil ->
         scales = Enum.map(ops, fn {_, _, get, _, _} -> scale(get(get, m, md)) end)
         GenServer.cast(config.flusher, {:register, gid, tuple, scales, router(hd(specs), md)})
+
+      entries ->
+        rec(ops, 0, entries, m, md, p, config.last)
     end
   end
 

@@ -151,4 +151,16 @@ defmodule Lookback.FlusherTest do
     assert [{_, %{count: 5, coverage: 1}}] =
              Store.range(dir, summary, 60, h0 + 30 * 60, h0 + 31 * 60)
   end
+
+  test "stopping releases the handler's persistent terms" do
+    :telemetry.execute([:test, :op], %{duration: 1})
+    table = :sys.get_state(Flusher.name(Lookback)).series_table
+    assert recorder_terms(table) != []
+
+    stop_supervised!(Lookback)
+    assert recorder_terms(table) == []
+  end
+
+  defp recorder_terms(table),
+    do: for({{Lookback.Recorder, ^table, _} = key, _} <- :persistent_term.get(), do: key)
 end

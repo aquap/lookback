@@ -32,6 +32,10 @@ defmodule Lookback.Flusher do
     Process.flag(:trap_exit, true)
     config = config(opts)
     meta = :ets.new(Lookback.table(config.name), [:named_table, :public, read_concurrency: true])
+    # The keys registered for the handler. Their arrays are in persistent_term
+    # under {Recorder, series, key}: telemetry handlers copy what they read from
+    # ETS, and copying the same refs from several processes contends on their
+    # reference counts. A new key costs no global GC; erasing one does.
     series = :ets.new(:series, [:public, read_concurrency: true])
     last = :ets.new(:last, [:public, write_concurrency: true])
     parity = :atomics.new(1, [])
@@ -304,7 +308,14 @@ defmodule Lookback.Flusher do
 
     state = with %{pending: {minute, half}} <- state, do: close(state, minute, half)
     # The open minute and the open coarse buckets are written as partial rows.
-    close(state, state.open, flip(state), true)
+    state = close(state, state.open, flip(state), true)
+    # Each erase runs a global GC scan: ~0.15 ms per key, measured.
+    for {key} <- :ets.tab2list(state.series_table), do: forget(state, key)
+  end
+
+  defp forget(state, key) do
+    :ets.delete(state.series_table, key)
+    :persistent_term.erase({Recorder, state.series_table, key})
   end
 
   defp schedule_boundary do
@@ -356,7 +367,8 @@ defmodule Lookback.Flusher do
         do: {:full, gid},
         else: {gid, tuple}
 
-    :ets.insert(state.series_table, {key, entries})
+    :ets.insert(state.series_table, {key})
+    :persistent_term.put({Recorder, state.series_table, key}, entries)
 
     if :disabled in statuses, do: update_in(state.disabled, &[key | &1]), else: state
   end
@@ -512,7 +524,7 @@ defmodule Lookback.Flusher do
         warn(state, :storage_unwritable, %{path: state.config.dir, reason: reason})
     end
 
-    Enum.each(state.disabled, &:ets.delete(state.series_table, &1))
+    Enum.each(state.disabled, &forget(state, &1))
     check_migrations(%{state | series: Map.new(series), pending: nil, disabled: []}, minute)
   end
 
