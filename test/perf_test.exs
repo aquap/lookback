@@ -162,7 +162,6 @@ defmodule Lookback.PerfTest do
         do: Lookback.Test.History.write(Lookback, m, %{}, 3_600, (now - 400 * 86_400)..now, row)
 
     headers = Lookback.headers()
-    dir = Lookback.config().dir
 
     ms =
       for _ <- 1..7 do
