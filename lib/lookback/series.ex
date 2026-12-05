@@ -17,7 +17,7 @@ defmodule Lookback.Series do
   def histogram(%Metrics.Distribution{} = metric) do
     opts = Keyword.get(metric.reporter_options, :lookback, [])
     error = Keyword.get(opts, :relative_error, 0.05)
-    {min, max} = Keyword.get(opts, :range, {1, 60_000})
+    {min, max} = Keyword.get(opts, :range, {0.01, 60_000})
     gamma = (1 + error) / (1 - error)
     {min / 1, gamma, ceil(:math.log(max / min) / :math.log(gamma)) + 1}
   end
