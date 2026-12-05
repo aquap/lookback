@@ -49,10 +49,17 @@ defmodule Lookback.PerfTest do
   end
 
   defp start(dir, metrics) do
-    start_supervised!(
-      {Lookback,
-       otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: metrics}
-    )
+    start_supervised!({
+      Lookback,
+      # The benches size the series count themselves.
+      otp_app: :lookback,
+      host_metrics: false,
+      path: dir,
+      ticker: false,
+      metrics: metrics,
+      max_series: 2_000,
+      max_series_per_metric: 2_000
+    })
   end
 
   defp five do
@@ -81,10 +88,7 @@ defmodule Lookback.PerfTest do
 
   defp series(dir, n) do
     metric =
-      distribution("perf.op.duration",
-        tags: [:k],
-        reporter_options: [lookback: [range: {1, 1_000}]]
-      )
+      distribution("perf.op.duration", tags: [:k])
 
     start(dir, [metric])
     m = %{duration: 10}
