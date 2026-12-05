@@ -65,6 +65,7 @@ defmodule Lookback.Flusher do
       # Definition hashes of the current metrics: a stored series of the same
       # name with any other hash was written under an old definition.
       hashes: MapSet.new(config.metrics, &Series.definition_hash/1),
+      aged_on: nil,
       series_table: series,
       last: last,
       parity: parity,
@@ -549,7 +550,10 @@ defmodule Lookback.Flusher do
 
     Enum.each(state.disabled, &forget(state, &1))
     :ets.insert(state.meta, {:closed, minute})
-    check_migrations(%{state | series: Map.new(series), pending: nil, disabled: []}, minute)
+
+    %{state | series: Map.new(series), pending: nil, disabled: []}
+    |> check_migrations(minute)
+    |> age_out(minute)
   end
 
   # Hourly, and as soon as a repo is running, read schema_migrations in a task
@@ -568,6 +572,24 @@ defmodule Lookback.Flusher do
   end
 
   defp check_migrations(state, _minute), do: state
+
+  # Once a day, deletes files of series whose definition is no longer in the
+  # metrics and which have not been written for longer than their longest tier.
+  defp age_out(%{config: %{store: {Store.File, _}}} = state, minute)
+       when state.aged_on != div(minute, 86_400) do
+    for {{:series, id}, header} <- :ets.match_object(state.meta, {{:series, :_}, :_}),
+        header.definition_hash not in state.hashes,
+        path = Store.File.path(state.config.dir, id),
+        {:ok, %{mtime: mtime}} <- [File.stat(path, time: :posix)],
+        minute - mtime > Enum.max(Enum.map(header.tiers, &(&1.step * &1.length))) do
+      File.rm(path)
+      :ets.delete(state.meta, {:series, id})
+    end
+
+    %{state | aged_on: div(minute, 86_400)}
+  end
+
+  defp age_out(state, _minute), do: state
 
   defp close_series(state, %{aggs: nil} = entry, minute, half, final?) do
     close_series(state, %{entry | aggs: rebuild(state, entry, minute)}, minute, half, final?)

@@ -108,4 +108,25 @@ defmodule Lookback.CapsTest do
 
     assert Lookback.headers() |> Enum.map(& &1.unit) |> Enum.sort() == ["millisecond", "unit"]
   end
+
+  test "an old definition's file is deleted once unwritten for longer than its longest tier",
+       %{tmp_dir: dir} do
+    start(dir, [summary("test.op.duration")])
+    event(%{})
+    [old] = Lookback.headers()
+    path = Lookback.Store.File.path(Lookback.config().dir, old.id)
+    stop_supervised!(Lookback)
+
+    start(dir, [summary("test.op.duration", unit: {:native, :millisecond})])
+    capture_log(fn -> event(%{}) end)
+    now = System.os_time(:second)
+
+    Lookback.Flusher.tick(Lookback, at: div(now, 60) * 60)
+    assert File.exists?(path)
+
+    File.touch!(path, now - 401 * 86_400)
+    Lookback.Flusher.tick(Lookback, at: div(now, 86_400) * 86_400 + 86_400 + 60)
+    refute File.exists?(path)
+    assert [%{unit: "millisecond"}] = Lookback.headers()
+  end
 end
