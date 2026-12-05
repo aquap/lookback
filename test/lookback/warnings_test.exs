@@ -4,7 +4,7 @@ defmodule Lookback.WarningsTest do
   @endpoint TestApp.Endpoint
 
   import ExUnit.CaptureLog
-  import Phoenix.ConnTest, only: [build_conn: 0]
+  import Phoenix.ConnTest
   import Phoenix.LiveViewTest
   import Telemetry.Metrics
 
