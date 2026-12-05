@@ -70,7 +70,9 @@ defmodule Lookback.Flusher do
       otp_app: otp_app,
       dir: Path.join(root, app_dir),
       metrics: Keyword.get_lazy(opts, :metrics, &Lookback.Metrics.default/0),
-      tiers: Keyword.get(opts, :tiers, @tiers)
+      tiers: Keyword.get(opts, :tiers, @tiers),
+      max_series: Keyword.get(opts, :max_series, 300),
+      max_series_per_metric: Keyword.get(opts, :max_series_per_metric, 50)
     }
   end
 
@@ -157,8 +159,10 @@ defmodule Lookback.Flusher do
   end
 
   @impl true
-  def handle_cast({:register, key, scale}, state) do
-    {:noreply, if(Map.has_key?(state.series, key), do: state, else: register(state, key, scale))}
+  def handle_cast({:register, key, scale, router}, state) do
+    if :ets.member(state.series_table, key) or :ets.member(state.series_table, {:full, elem(key, 0)}),
+      do: {:noreply, state},
+      else: {:noreply, register(state, key, scale, router)}
   end
 
   @impl true
@@ -203,20 +207,105 @@ defmodule Lookback.Flusher do
     old
   end
 
-  defp register(state, {index, tag_tuple} = key, scale) do
+  # Known domains: tag keys whose values form a finite set known at boot.
+  # Series tagged only by them are exempt from the per-metric cap.
+  @known [:route, :method, :status_class]
+
+  defp register(state, {index, tag_tuple} = key, scale, router) do
     spec = elem(state.specs, index)
     tags = spec.metric.tags |> Enum.take(tuple_size(tag_tuple)) |> Enum.zip(Tuple.to_list(tag_tuple)) |> Map.new()
+    tags = known_route(state, tags, router)
+    canonical = {index, tag_tuple(spec, tags)}
+
+    cond do
+      canonical != key and :ets.member(state.series_table, canonical) ->
+        alias_key(state, key, canonical)
+
+      Enum.count(state.series, fn {_, e} -> e.counted? end) >= state.config.max_series ->
+        overflow(state, spec, tags, scale, :global_cap)
+
+      Map.keys(tags) -- @known != [] and metric_count(state, index) >= (spec.cap || state.config.max_series_per_metric) ->
+        overflow(state, spec, tags, scale, :series_cap)
+
+      true ->
+        state |> create(canonical, spec, tags, scale, true) |> alias_key(key, canonical)
+    end
+  end
+
+  defp tag_tuple(spec, tags), do: spec.metric.tags |> Enum.take(map_size(tags)) |> Enum.map(&tags[&1]) |> List.to_tuple()
+
+  defp metric_count(state, index) do
+    known = Enum.map(@known, &to_string/1)
+
+    Enum.count(state.series, fn {{i, _}, entry} ->
+      i == index and entry.counted? and Map.keys(entry.header.tags) -- known != []
+    end)
+  end
+
+  defp alias_key(state, key, key), do: state
+
+  defp alias_key(state, key, canonical) do
+    case :ets.lookup(state.series_table, canonical) do
+      [{_, c, a, scale, id}] -> :ets.insert(state.series_table, {key, c, a, scale, id})
+      _ -> :ok
+    end
+
+    state
+  end
+
+  # Folds the metric's new keys into its "other" series from now on.
+  defp overflow(state, spec, tags, scale, code) do
+    warn(state, code, %{metric: Enum.join(spec.metric.name, ".")})
+    other = Map.new(tags, fn {k, _} -> {k, "other"} end)
+    key = {spec.index, tag_tuple(spec, other)}
+    state = if Map.has_key?(state.series, key), do: state, else: create(state, key, spec, other, scale, false)
+
+    with [{_, c, a, s, id}] <- :ets.lookup(state.series_table, key) do
+      :ets.insert(state.series_table, {{:full, spec.index}, c, a, s, id})
+    end
+
+    state
+  end
+
+  defp create(state, key, spec, tags, scale, counted?) do
     case header(state, spec.metric, tags, System.os_time(:second)) do
       {:ok, header} ->
         {counters, atomics} = Recorder.new_arrays(spec)
         :ets.insert(state.series_table, {key, counters, atomics, scale, header.id})
-        entry = %{spec: spec, header: header, refs: {counters, atomics, scale, header.id}, aggs: nil, last: nil}
+        refs = {counters, atomics, scale, header.id}
+        entry = %{spec: spec, header: header, refs: refs, aggs: nil, last: nil, counted?: counted?}
         put_in(state.series[key], entry)
 
       {:error, _} ->
         # The handler skips the key until the next minute instead of casting each event.
         :ets.insert(state.series_table, {key, :disabled})
         update_in(state.disabled, &[key | &1])
+    end
+  end
+
+  # A route tag must be one of the router's routes; anything else is recorded as "unmatched".
+  defp known_route(state, %{route: route} = tags, router) when router != nil do
+    routes = routes(router)
+
+    if MapSet.member?(routes, route) do
+      tags
+    else
+      warn(state, :unknown_route, %{route: route})
+      %{tags | route: "unmatched"}
+    end
+  end
+
+  defp known_route(_state, tags, _router), do: tags
+
+  defp routes(router) do
+    case :persistent_term.get({__MODULE__, router}, nil) do
+      nil ->
+        routes = router |> Phoenix.Router.routes() |> MapSet.new(& &1.path)
+        :persistent_term.put({__MODULE__, router}, routes)
+        routes
+
+      routes ->
+        routes
     end
   end
 
@@ -232,6 +321,9 @@ defmodule Lookback.Flusher do
 
         case Store.File.create(state.config.dir, header) do
           :ok ->
+            if Enum.any?(Lookback.headers(state.config.name), &(&1.name == header.name and &1.definition_hash != header.definition_hash)),
+              do: warn(state, :definition_changed, %{metric: Enum.join(header.name, ".")})
+
             :ets.insert(state.meta, {{:series, id}, header})
             {:ok, header}
 

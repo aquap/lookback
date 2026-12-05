@@ -14,7 +14,7 @@ defmodule Lookback.Recorder do
   @min_sentinel 0x7FFFFFFFFFFFFFFF
   @max_sentinel -0x8000000000000000
 
-  defstruct [:index, :metric, :kind, :key, :tags, :keep, :tag_values, :ratio, :histogram, :all?]
+  defstruct [:index, :metric, :kind, :key, :tags, :keep, :tag_values, :ratio, :histogram, :all?, :route?, :cap]
 
   @doc "Precomputes what the handler needs for each metric."
   def spec(index, metric) do
@@ -31,7 +31,9 @@ defmodule Lookback.Recorder do
       tag_values: metric.tag_values,
       ratio: ratio,
       histogram: histogram(metric, ratio),
-      all?: kind == :distribution and metric.tags != []
+      all?: kind == :distribution and metric.tags != [],
+      route?: :route in metric.tags,
+      cap: metric.reporter_options |> Keyword.get(:lookback, []) |> Keyword.get(:max_series)
     }
   end
 
@@ -90,11 +92,10 @@ defmodule Lookback.Recorder do
 
   @doc "The telemetry handler. `config` is built by the Flusher."
   def handle_event(_event, measurements, metadata, config) do
-    %{specs: specs, parity: parity, series: table, last: last, flusher: flusher} = config
-    parity = :atomics.get(parity, 1)
+    parity = :atomics.get(config.parity, 1)
 
-    for spec <- specs, keep?(spec.keep, metadata, measurements) do
-      record(spec, measurements, metadata, parity, table, last, flusher)
+    for spec <- config.specs, keep?(spec.keep, metadata, measurements) do
+      record(spec, measurements, metadata, parity, config)
     end
 
     :ok
@@ -106,15 +107,14 @@ defmodule Lookback.Recorder do
   defp keep?(keep, metadata, _measurements) when is_function(keep, 1), do: keep.(metadata)
   defp keep?(keep, metadata, measurements), do: keep.(metadata, measurements)
 
-  defp record(spec, measurements, metadata, parity, table, last, flusher) do
+  defp record(spec, measurements, metadata, parity, config) do
     case value(spec, measurements, metadata) do
       nil ->
         :ok
 
       v ->
-        tags = tag_tuple(spec, metadata)
-        add(spec, {spec.index, tags}, v, parity, table, last, flusher)
-        if spec.all?, do: add(spec, {spec.index, {}}, v, parity, table, last, flusher)
+        add(spec, {spec.index, tag_tuple(spec, metadata)}, v, parity, config, metadata)
+        if spec.all?, do: add(spec, {spec.index, {}}, v, parity, config, metadata)
     end
   end
 
@@ -130,21 +130,28 @@ defmodule Lookback.Recorder do
     spec.tags |> Enum.map(&Map.get(values, &1)) |> List.to_tuple()
   end
 
-  defp add(spec, key, v, parity, table, last, flusher) do
-    case :ets.lookup(table, key) do
+  defp add(spec, key, v, parity, config, metadata) do
+    case :ets.lookup(config.series, key) do
       [{_, counters, atomics, scale, id}] ->
-        add(spec, counters, atomics, scale, parity, v)
-        if spec.kind == :last_value, do: :ets.insert(last, {id, v})
-
-      [] ->
-        GenServer.cast(flusher, {:register, key, scale(v)})
+        count(spec, counters, atomics, scale, parity, v)
+        if spec.kind == :last_value, do: :ets.insert(config.last, {id, v})
 
       [{_, :disabled}] ->
         :ok
+
+      [] ->
+        # A metric at its cap folds new keys into its "other" series.
+        case :ets.lookup(config.series, {:full, spec.index}) do
+          [{_, counters, atomics, scale, _id}] -> count(spec, counters, atomics, scale, parity, v)
+          [] -> GenServer.cast(config.flusher, {:register, key, scale(v), router(spec, metadata)})
+        end
     end
   end
 
-  defp add(spec, counters, atomics, scale, parity, v) do
+  defp router(%{route?: true}, %{conn: %{private: %{phoenix_router: router}}}), do: router
+  defp router(_spec, _metadata), do: nil
+
+  defp count(spec, counters, atomics, scale, parity, v) do
     base = parity * half_size(spec)
     :counters.add(counters, base + 1, 1)
 
