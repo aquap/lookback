@@ -45,7 +45,8 @@ defmodule Lookback.Chart do
         %{
           label: label(h.tags),
           cols: Map.new(columns(kind), &{&1, column(groups, kind, &1, width == step)}),
-          coverage: coverage(groups, step)
+          coverage: coverage(groups, step),
+          count: count(kind, groups)
         }
       end
 
@@ -85,6 +86,12 @@ defmodule Lookback.Chart do
       min -> Enum.sum_by(rows, &trunc(&1[:count] || 0)) >= min
     end
   end
+
+  # Samples in the window, for kinds whose rows count them.
+  defp count(kind, groups) when kind in [:distribution, :summary],
+    do: Enum.sum_by(groups, fn rows -> Enum.sum_by(rows, &trunc(&1[:count] || 0)) end)
+
+  defp count(_kind, _groups), do: nil
 
   # Covered fraction of each display bucket's rows, nil where it has none.
   defp coverage(groups, step) do

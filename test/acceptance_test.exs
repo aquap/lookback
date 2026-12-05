@@ -169,6 +169,9 @@ defmodule Lookback.AcceptanceTest do
     assert_push_event view, "lookback:data", %{id: @chart} = mixed
     assert %{"/r1" => :p50, "/r2" => :p99} == Map.new(mixed.series, &{&1.label, &1.measure})
     assert %{"p50" => [1.0, 1.0]} = Enum.find(mixed.series, &(&1.label == "/r2")).stats
+    # 600 samples per 10-minute row; a 7-day window starts on a bucket boundary.
+    assert %{count: count} = Enum.find(mixed.series, &(&1.label == "/r2"))
+    assert rem(count, 600) == 0 and count >= 7 * 144 * 600
   end
 
   test "marker kinds toggle off and on" do
