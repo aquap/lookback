@@ -53,6 +53,40 @@ defmodule Lookback.BrowserTest do
     assert "all p99 (previous)" in compared["before"]["series"]
   end
 
+  test "markup in tag values and mark labels is drawn as text, under a nonce-only CSP" do
+    import Telemetry.Metrics
+    stop_supervised!(TestApp.Telemetry)
+    metric = summary("test.op.duration", tags: [:t])
+
+    start_supervised!(
+      {TestApp.Telemetry,
+       otp_app: :lookback, ticker: false, host_metrics: false, metrics: [metric]}
+    )
+
+    now = System.os_time(:second)
+    row = fn _t -> %{count: 10, sum: 50.0, min: 1.0, max: 9.0} end
+
+    tags = [
+      ~s|<img src=x onerror="window.injected='tag'">|,
+      ~s|"><script>window.injected='s'</script>|
+    ]
+
+    for t <- tags, do: History.write(Lookback, metric, %{t: t}, 60, (now - 3_000)..now, row)
+    Lookback.mark(~s|<img src=x onerror="window.injected='mark'">|)
+    :sys.get_state(Lookback.Flusher.name(Lookback))
+
+    script = Path.expand("browser/inject.js", __DIR__)
+    {out, 0} = System.cmd("node", [script, "http://localhost:4123/dashboard/lookback?range=1h"])
+    result = Jason.decode!(out)
+
+    assert result["policy"] =~ "script-src 'nonce-"
+    assert result["violations"] == []
+    assert result["errors"] == []
+    assert result["injected"] == nil
+    assert result["elements"] == 0
+    assert Enum.sort(result["legend"]) == Enum.sort(["Time" | Enum.map(tags, &(&1 <> " mean"))])
+  end
+
   defp chart(query) do
     script = Path.expand("browser/chart.js", __DIR__)
     url = "http://localhost:4123/dashboard/lookback?nav=phoenix&" <> query

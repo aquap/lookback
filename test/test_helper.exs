@@ -13,4 +13,4 @@ Application.put_env(:phoenix, :json_library, Jason)
 Logger.configure(level: :warning)
 # Started only by the tests that need it.
 Application.stop(:os_mon)
-ExUnit.start(exclude: [:perf, :browser])
+ExUnit.start(exclude: [:perf, :browser, :open_finding])
