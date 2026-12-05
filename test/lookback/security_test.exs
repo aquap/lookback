@@ -281,7 +281,7 @@ defmodule Lookback.SecurityTest do
       start(dir, [counter("test.op.count")])
       pid = flusher()
       assert_raise Protocol.UndefinedError, fn -> Lookback.mark({:not, :a, :string}) end
-      assert_raise FunctionClauseError, fn -> Lookback.mark("label", :not_a_map) end
+      assert_raise FunctionClauseError, fn -> apply(Lookback, :mark, ["label", :not_a_map]) end
       sync()
       assert flusher() == pid
     end
