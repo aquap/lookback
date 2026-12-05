@@ -31,12 +31,15 @@ defmodule Lookback.AcceptanceTest do
     History.write(Lookback, metric, %{}, @hour, (now - 400 * @day)..now, hourly)
     History.write(Lookback, metric, %{}, 600, (now - 30 * @day)..now, hourly)
 
+    Lookback.mark("load test")
+    :sys.get_state(Lookback.Flusher.name(Lookback))
     {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=13mo")
 
     assert_push_event view, "lookback:data", %{id: @chart, tier: @hour} = year
     assert %{cols: %{p99: p99}} = Enum.find(year.series, &(&1.label == "all"))
     assert length(p99) <= 1_000
     assert Enum.max(Enum.reject(p99, &is_nil/1)) == 1_500.0
+    assert [%{kind: :mark, label: "load test"}] = Enum.filter(year.markers, &(&1.kind == :mark))
 
     from = div(now - 10 * @day, @day) * @day
     render_hook(view, "lookback:zoom", %{"from" => from, "to" => from + @day})

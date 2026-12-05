@@ -101,7 +101,7 @@ defmodule Lookback do
 
   @doc false
   def events(from, to, name \\ __MODULE__) do
-    :ets.select(table(name, :events), [{{{:"$1", :_}, :"$2", :"$3"}, [{:>=, :"$1", from}, {:<, :"$1", to}], [{{:"$1", :"$2", :"$3"}}]}])
+    :ets.select(table(name, :events), [{{{:"$1", :_}, :"$2", :"$3"}, [{:>=, :"$1", from}, {:"=<", :"$1", to}], [{{:"$1", :"$2", :"$3"}}]}])
   rescue
     ArgumentError -> []
   end

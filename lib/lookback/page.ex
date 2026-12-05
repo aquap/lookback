@@ -80,6 +80,7 @@ defmodule Lookback.Page do
 
   defp push_charts(%{assigns: %{group: {_, metrics}}} = socket, from, to, now) do
     headers = Enum.group_by(Lookback.headers(socket.assigns.lookback), & &1.name)
+    markers = markers(socket.assigns.lookback, from, to)
 
     Enum.reduce(metrics, socket, fn metric, socket ->
       name = Lookback.Series.name(metric)
@@ -92,12 +93,23 @@ defmodule Lookback.Page do
         series ->
           series = series |> Enum.sort_by(&{&1.tags != %{}, Enum.sort(&1.tags)}) |> Enum.take(10)
           payload = Chart.payload(socket.assigns.config.dir, series, from, to, now)
-          push_event(socket, "lookback:data", Map.merge(payload, %{id: chart_id(metric), unit: unit(metric)}))
+          push_event(socket, "lookback:data", Map.merge(payload, %{id: chart_id(metric), unit: unit(metric), markers: markers}))
       end
     end)
   end
 
   defp push_charts(socket, _from, _to, _now), do: socket
+
+  defp markers(lookback, from, to) do
+    for {at, kind, data} <- Lookback.events(from, to, lookback), kind in [:deploy, :restart, :migration, :mark] do
+      %{at: at, kind: kind, label: marker_label(kind, data)}
+    end
+  end
+
+  defp marker_label(:deploy, data), do: "deploy #{data[:vsn]}"
+  defp marker_label(:restart, _data), do: "restart"
+  defp marker_label(:migration, data), do: "migration #{data[:version]}"
+  defp marker_label(:mark, data), do: data[:label]
 
   defp groups(metrics) do
     metrics
