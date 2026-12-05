@@ -128,7 +128,7 @@ defmodule Lookback.AcceptanceTest do
     assert length(last_week) == length(current)
   end
 
-  test "a tagged chart shows the top 10 series and the selector replaces them" do
+  test "a tagged chart shows the top 10 series and the table's checkboxes replace them" do
     now = System.os_time(:second)
 
     metric =
@@ -148,9 +148,8 @@ defmodule Lookback.AcceptanceTest do
     assert length(top.series) == 10
     assert ["all", "/r12", "/r11" | _] = Enum.map(top.series, & &1.label)
 
-    view
-    |> element("##{@chart}-series")
-    |> render_change(%{"chart" => @chart, "labels" => ["/r1", "/r2"]})
+    assert "/r1" in top.ranked and length(top.ranked) > 10
+    render_hook(view, "lookback:series", %{"chart" => @chart, "labels" => ["/r1", "/r2"]})
 
     assert_push_event view, "lookback:data", %{id: @chart} = picked
     assert Enum.map(picked.series, & &1.label) |> Enum.sort() == ["/r1", "/r2"]
@@ -167,5 +166,31 @@ defmodule Lookback.AcceptanceTest do
     view |> element("button", "marks") |> render_click()
     assert_push_event view, "lookback:data", %{id: @chart, markers: markers}
     refute Enum.any?(markers, &(&1.kind == :mark))
+  end
+
+  test "double-click steps back through zooms, then to the range; a marker click turns compare off" do
+    {:ok, view, _html} =
+      live(build_conn(), "/dashboard/lookback?nav=phoenix&range=24h&compare=week")
+
+    assert_push_event view, "lookback:data", %{id: @chart}
+    now = System.os_time(:second)
+    first = {now - 6 * 3_600, now - 3_600}
+
+    for {from, to} <- [first, {now - 4 * 3_600, now - 3 * 3_600}] do
+      render_hook(view, "lookback:zoom", %{"from" => from, "to" => to})
+      assert_push_event view, "lookback:data", %{id: @chart}
+    end
+
+    render_hook(view, "lookback:back", %{})
+    assert_push_event view, "lookback:data", %{id: @chart, start: start, step: step}
+    assert abs(start - elem(first, 0)) <= 2 * step
+
+    render_hook(view, "lookback:back", %{})
+    assert_push_event view, "lookback:data", %{id: @chart, start: start}
+    assert abs(start - (now - 86_400)) <= 1_200
+
+    render_hook(view, "lookback:zoom", %{"from" => now - 3_600, "to" => now, "centre" => true})
+    assert_push_event view, "lookback:data", %{id: @chart} = centred
+    refute Map.has_key?(centred, :compare)
   end
 end
