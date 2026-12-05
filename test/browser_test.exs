@@ -40,19 +40,22 @@ defmodule Lookback.BrowserTest do
     History.write(Lookback, metric, %{}, @hour, (now - 400 * @day)..now, row)
     History.write(Lookback, metric, %{}, 600, (now - 30 * @day)..now, row)
 
-    script = Path.expand("browser/chart.js", __DIR__)
-
-    {out, 0} =
-      System.cmd("node", [
-        script,
-        "http://localhost:4123/dashboard/lookback?nav=phoenix&range=13mo"
-      ])
-
-    result = Jason.decode!(out)
+    result = chart("range=13mo")
 
     assert result["errors"] == []
     assert ["Time", "all p50", "all p90", "all p99", "all p999" | _] = result["before"]["series"]
     assert result["before"]["points"] in 900..1_000
     assert result["after"]["step"] < result["before"]["step"]
+
+    compared = chart("range=30d&compare=previous")
+    assert compared["errors"] == []
+    assert "all p50 (previous)" in compared["before"]["series"]
+  end
+
+  defp chart(query) do
+    script = Path.expand("browser/chart.js", __DIR__)
+    url = "http://localhost:4123/dashboard/lookback?nav=phoenix&" <> query
+    {out, 0} = System.cmd("node", [script, url], env: [{"SHOT", System.get_env("SHOT", "")}])
+    Jason.decode!(out)
   end
 end

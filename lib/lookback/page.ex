@@ -20,6 +20,10 @@ defmodule Lookback.Page do
   ]
   @default_range "24h"
 
+  # Shift of the compared window: the window's own length, or a fixed span.
+  # Last year is 364 days, so weekdays line up.
+  @compares [{"none", nil}, {"previous", :window}, {"week", 7 * 86_400}, {"year", 364 * 86_400}]
+
   @uplot Path.expand("../../priv/uplot", __DIR__)
   @hook Path.expand("page.js", __DIR__)
   @external_resource @hook
@@ -67,6 +71,11 @@ defmodule Lookback.Page do
       assign(socket,
         range: range,
         group: group,
+        compare:
+          if(List.keymember?(@compares, params["compare"], 0),
+            do: params["compare"],
+            else: "none"
+          ),
         zoom: nil,
         warnings: Lookback.warnings(socket.assigns.lookback)
       )
@@ -120,7 +129,7 @@ defmodule Lookback.Page do
 
         series ->
           series = series |> Enum.sort_by(&{&1.tags != %{}, Enum.sort(&1.tags)}) |> Enum.take(10)
-          payload = Chart.payload(socket.assigns.config.dir, series, from, to, now)
+          payload = payload(socket, series, from, to, now)
 
           push_event(
             socket,
@@ -137,6 +146,31 @@ defmodule Lookback.Page do
   end
 
   defp push_charts(socket, _from, _to, _now), do: socket
+
+  defp payload(socket, series, from, to, now) do
+    dir = socket.assigns.config.dir
+
+    case shift(socket.assigns.compare, from, to) do
+      nil ->
+        Chart.payload(dir, series, from, to, now)
+
+      shift ->
+        main = Chart.payload(dir, series, from, to, now, tier_from: from - shift)
+        # Whole display buckets, so both windows share one grid.
+        width = if main.step == main.tier, do: main.step, else: 2 * main.step
+        shift = max(1, round(shift / width)) * width
+
+        old =
+          Chart.payload(dir, series, main.start - shift, to - shift, now, tier_from: from - shift)
+
+        Map.put(main, :compare, %{label: socket.assigns.compare, series: old.series})
+    end
+  end
+
+  defp shift("none", _from, _to), do: nil
+  defp shift(compare, from, to), do: shift(Map.new(@compares)[compare], from, to, compare)
+  defp shift(:window, from, to, _), do: to - from
+  defp shift(seconds, _from, _to, _), do: seconds
 
   # A window with no values: says when recording of this metric started.
   defp empty(payload, headers) do
@@ -185,14 +219,25 @@ defmodule Lookback.Page do
         <code>{w.code}</code> {w.message} (since {DateTime.from_unix!(w.since)})
       </p>
     </.card>
-    <.live_nav_bar :if={@groups != []} id="lookback-nav" page={@page} extra_params={["range"]}>
+    <.live_nav_bar
+      :if={@groups != []}
+      id="lookback-nav"
+      page={@page}
+      extra_params={["range", "compare"]}
+    >
       <:item :for={{name, metrics} <- @groups} name={name}>
         <div class="lookback-ranges">
           <.link
             :for={{range, _} <- ranges()}
-            patch={live_dashboard_path(@socket, @page, nav: name, range: range)}
+            patch={live_dashboard_path(@socket, @page, nav: name, range: range, compare: @compare)}
             class={if range == @range, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
           >{range}</.link>
+          <span class="ml-3">compare</span>
+          <.link
+            :for={{compare, _} <- compares()}
+            patch={live_dashboard_path(@socket, @page, nav: name, range: @range, compare: compare)}
+            class={if compare == @compare, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
+          >{compare}</.link>
         </div>
         <.card :for={metric <- metrics} title={Enum.join(metric.name, ".")}>
           <div
@@ -209,4 +254,5 @@ defmodule Lookback.Page do
   end
 
   defp ranges, do: @ranges
+  defp compares, do: @compares
 end

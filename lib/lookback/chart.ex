@@ -26,11 +26,12 @@ defmodule Lookback.Chart do
 
   @doc """
   Payload for the series `headers` (all of one metric) over `[from, to)`.
-  `labels` maps a header id to its legend label.
+  `:tier_from` picks the tier as if the window started there, so a compared
+  window and the current one share a tier and bucket grid.
   """
-  def payload(dir, headers, from, to, now) do
+  def payload(dir, headers, from, to, now, opts \\ []) do
     [first | _] = headers
-    step = tier(first.tiers, from, now)
+    step = tier(first.tiers, Keyword.get(opts, :tier_from, from), now)
     width = step * max(1, ceil((to - from) / step / @buckets))
     from = div(from, width) * width
     kind = first.kind

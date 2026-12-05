@@ -101,4 +101,30 @@ defmodule Lookback.AcceptanceTest do
     {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=vm&range=1h")
     assert_push_event view, "lookback:data", %{id: "vm-memory-total", empty: %{since: nil}}
   end
+
+  test "compare overlays last week's window on the same grid" do
+    now = System.os_time(:second)
+
+    metric =
+      Enum.find(
+        Lookback.Metrics.default(),
+        &(&1.name == [:phoenix, :router_dispatch, :stop, :duration])
+      )
+
+    History.write(Lookback, metric, %{}, 600, (now - 20 * @day)..now, fn t ->
+      p50 = if t < now - 3 * @day, do: 10.0, else: 20.0
+      %{count: 600, sum: 0.0, min: 1.0, max: 50.0, p50: p50, p90: 30.0, p99: 40.0, p999: 45.0}
+    end)
+
+    {:ok, view, _html} =
+      live(build_conn(), "/dashboard/lookback?nav=phoenix&range=24h&compare=week")
+
+    assert_push_event view, "lookback:data", %{id: @chart, tier: 600, compare: compare} = p
+
+    %{cols: %{p50: current}} = Enum.find(p.series, &(&1.label == "all"))
+    %{cols: %{p50: last_week}} = Enum.find(compare.series, &(&1.label == "all"))
+    assert current |> Enum.reject(&is_nil/1) |> Enum.uniq() == [20.0]
+    assert last_week |> Enum.reject(&is_nil/1) |> Enum.uniq() == [10.0]
+    assert length(last_week) == length(current)
+  end
 end
