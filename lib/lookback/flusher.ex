@@ -6,7 +6,7 @@ defmodule Lookback.Flusher do
 
   use GenServer
 
-  alias Lookback.{Bucket, Recorder, Series, Store, Warnings}
+  alias Lookback.{Bucket, Events, Recorder, Series, Store, Warnings}
 
   @tiers [{60, 2_880}, {600, 4_320}, {3_600, 9_600}]
   @grace 2_000
@@ -33,6 +33,7 @@ defmodule Lookback.Flusher do
     series = :ets.new(:series, [:public, read_concurrency: true])
     last = :ets.new(:last, [:public, write_concurrency: true])
     parity = :atomics.new(1, [])
+    events = :ets.new(Lookback.table(config.name, :events), [:named_table, :ordered_set, :public, read_concurrency: true])
     :ets.insert(meta, {:config, config})
 
     specs = config.metrics |> Enum.with_index(fn m, i -> Recorder.spec(i, m) end) |> List.to_tuple()
@@ -41,6 +42,10 @@ defmodule Lookback.Flusher do
     state = %{
       config: config,
       meta: meta,
+      events: events,
+      # Definition hashes of the current metrics: a stored series of the same
+      # name with any other hash was written under an old definition.
+      hashes: MapSet.new(config.metrics, &Series.definition_hash/1),
       series_table: series,
       last: last,
       parity: parity,
@@ -103,7 +108,25 @@ defmodule Lookback.Flusher do
       :ets.insert(state.meta, {{:series, header.id}, header})
     end
 
+    log = Events.read(dir)
+    Enum.each(log, &insert_event(state, &1))
+    app = state.config.otp_app
+    vsn = to_string(Application.spec(app, :vsn))
+    record_events(state, Events.boot_events(log, Events.fingerprint(app), vsn, System.os_time(:second)))
     {:noreply, state}
+  end
+
+  defp record_events(state, events) do
+    Events.append(state.config.dir, events)
+
+    for {_at, kind, data} = event <- events do
+      insert_event(state, event)
+      if kind != :boot, do: :telemetry.execute([:lookback, :event], %{}, Map.put(data, :kind, kind))
+    end
+  end
+
+  defp insert_event(state, {at, kind, data}) do
+    :ets.insert(state.events, {{at, System.unique_integer([:monotonic])}, kind, data})
   end
 
   # Under the release, under the system temporary directory, or on a tmpfs or
@@ -132,7 +155,10 @@ defmodule Lookback.Flusher do
     end
   end
 
-  defp warn(state, code, details), do: Warnings.raise(state.meta, code, details)
+  defp warn(state, code, details) do
+    if Warnings.raise(state.meta, code, details),
+      do: record_events(state, [{System.os_time(:second), :warning, %{code: code}}])
+  end
 
   @impl true
   def handle_call({:tick, t}, _from, state) do
@@ -159,6 +185,12 @@ defmodule Lookback.Flusher do
   end
 
   @impl true
+  def handle_cast({:mark, label, data}, state) do
+    label = label |> to_string() |> binary_slice(0, 200)
+    record_events(state, [{System.os_time(:second), :mark, Map.put(data, :label, label)}])
+    {:noreply, state}
+  end
+
   def handle_cast({:register, key, scale, router}, state) do
     if :ets.member(state.series_table, key) or :ets.member(state.series_table, {:full, elem(key, 0)}),
       do: {:noreply, state},
@@ -321,7 +353,7 @@ defmodule Lookback.Flusher do
 
         case Store.File.create(state.config.dir, header) do
           :ok ->
-            if Enum.any?(Lookback.headers(state.config.name), &(&1.name == header.name and &1.definition_hash != header.definition_hash)),
+            if Enum.any?(Lookback.headers(state.config.name), &(&1.name == header.name and &1.definition_hash not in state.hashes)),
               do: warn(state, :definition_changed, %{metric: Enum.join(header.name, ".")})
 
             :ets.insert(state.meta, {{:series, id}, header})

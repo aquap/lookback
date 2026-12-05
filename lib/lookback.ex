@@ -90,8 +90,20 @@ defmodule Lookback do
   end
 
   @doc false
-  def table(name) do
-    :"#{name |> inspect() |> Macro.underscore() |> String.replace("/", "_")}_meta"
+  def table(name, suffix \\ :meta) do
+    :"#{name |> inspect() |> Macro.underscore() |> String.replace("/", "_")}_#{suffix}"
+  end
+
+  @doc "Records a manual marker, drawn on every chart. Returns `:ok`."
+  def mark(label, data \\ %{}, name \\ __MODULE__) do
+    GenServer.cast(Lookback.Flusher.name(name), {:mark, label, data})
+  end
+
+  @doc false
+  def events(from, to, name \\ __MODULE__) do
+    :ets.select(table(name, :events), [{{{:"$1", :_}, :"$2", :"$3"}, [{:>=, :"$1", from}, {:<, :"$1", to}], [{{:"$1", :"$2", :"$3"}}]}])
+  rescue
+    ArgumentError -> []
   end
 
   @doc false

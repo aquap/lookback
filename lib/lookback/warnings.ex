@@ -18,14 +18,17 @@ defmodule Lookback.Warnings do
     value_clamped: "distribution values fell outside :range; widen :range for that metric"
   }
 
+  @doc "Raises `code`; returns true when it was not already active."
   def raise(table, code, details \\ %{}) when is_map_key(@messages, code) do
-    if :ets.insert_new(table, {{:warning, code}, System.os_time(:second), details}) do
+    new? = :ets.insert_new(table, {{:warning, code}, System.os_time(:second), details})
+
+    if new? do
       message = @messages[code]
       Logger.warning("Lookback #{code}: #{message} #{inspect(details)}")
       :telemetry.execute([:lookback, :warning], %{}, %{code: code, message: message, details: details})
     end
 
-    :ok
+    new?
   end
 
   def clear(table, code), do: :ets.delete(table, {:warning, code})

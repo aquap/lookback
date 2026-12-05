@@ -1,0 +1,50 @@
+defmodule Lookback.EventsTest do
+  use ExUnit.Case
+
+  import ExUnit.CaptureLog
+
+  alias Lookback.{Events, Flusher}
+
+  @moduletag :tmp_dir
+
+  defp start(dir) do
+    start_supervised!({Lookback, otp_app: :lookback, path: dir, ticker: false, metrics: []})
+    :sys.get_state(Flusher.name(Lookback))
+  end
+
+  defp kinds, do: Lookback.events(0, System.os_time(:second) + 1) |> Enum.map(&elem(&1, 1))
+
+  test "boots are recorded as boot, then restart while the code is unchanged", %{tmp_dir: dir} do
+    start(dir)
+    assert kinds() == [:boot]
+    stop_supervised!(Lookback)
+    start(dir)
+    assert kinds() == [:boot, :boot, :restart]
+  end
+
+  test "a changed fingerprint is a deploy", %{tmp_dir: dir} do
+    app_dir = Path.join(dir, "lookback")
+    File.mkdir_p!(app_dir)
+    :ok = Events.append(app_dir, [{1, :boot, %{fingerprint: "old"}}])
+    start(dir)
+    assert [{_, :deploy, %{vsn: "0.1.0", fingerprint: fp}}] = Enum.filter(Lookback.events(0, System.os_time(:second) + 1), &(elem(&1, 1) == :deploy))
+    assert fp == Events.fingerprint(:lookback)
+  end
+
+  test "marks and warnings are appended", %{tmp_dir: dir} do
+    start(dir)
+    Lookback.mark(String.duplicate("x", 300), %{by: "ops"})
+    capture_log(fn -> Flusher.tick(Lookback, at: 100) && Flusher.tick(Lookback, at: 40) end)
+
+    assert [{_, :mark, %{label: label, by: "ops"}}, {_, :warning, %{code: :clock_step}}] =
+             Enum.reject(Lookback.events(0, System.os_time(:second) + 1), &(elem(&1, 1) == :boot))
+
+    assert byte_size(label) == 200
+  end
+
+  test "a torn tail is ignored", %{tmp_dir: dir} do
+    :ok = Events.append(dir, [{1, :mark, %{label: "a"}}, {2, :mark, %{label: "b"}}])
+    File.write!(Events.path(dir), <<9, 0, 1, 2>>, [:append])
+    assert [{1, :mark, _}, {2, :mark, _}] = Events.read(dir)
+  end
+end
