@@ -302,7 +302,9 @@ defmodule Lookback.SecurityTest do
       refute Map.has_key?(large, :notes)
     end
 
-    test "a record naming an unknown atom is skipped, not the end of the log", %{tmp_dir: dir} do
+    test "a record naming an unknown atom is skipped with a warning, not the end of the log", %{
+      tmp_dir: dir
+    } do
       start(dir, [counter("test.op.count")])
       Lookback.mark("before")
       sync()
@@ -320,6 +322,8 @@ defmodule Lookback.SecurityTest do
 
       assert ["before", "after"] =
                for({_, :mark, data} <- Lookback.events(0, :infinity), do: data.label)
+
+      assert [%{code: :events_skipped, details: %{count: 1}}] = Lookback.warnings()
     end
 
     test "arguments of the wrong type raise in the caller, not in the Flusher", %{tmp_dir: dir} do

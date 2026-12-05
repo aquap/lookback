@@ -183,8 +183,10 @@ defmodule Lookback.Flusher do
 
     {state, log} =
       case Events.open(dir) do
-        {:ok, log} ->
-          {%{state | events_log?: true}, log}
+        {:ok, log, skipped} ->
+          state = %{state | events_log?: true}
+          if skipped > 0, do: warn(state, :events_skipped, %{count: skipped})
+          {state, log}
 
         {:error, reason} ->
           Logger.warning(

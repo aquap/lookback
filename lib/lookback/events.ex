@@ -30,7 +30,8 @@ defmodule Lookback.Events do
 
   @doc """
   Reads the log, creating it with its header when absent. Returns `{:ok,
-  events}`, or `{:error, {:unknown_version, v}}` for a log written by another
+  events, skipped}`, where `skipped` counts intact records that could not be
+  decoded, or `{:error, {:unknown_version, v}}` for a log written by another
   format version, which is left untouched. A log without the header predates
   versioning and is started afresh.
   """
@@ -39,31 +40,32 @@ defmodule Lookback.Events do
 
     case File.read(path) do
       {:ok, <<@magic, @version::little-16, records::binary>>} ->
-        {:ok, decode(records, [])}
+        {events, skipped} = decode(records, [], 0)
+        {:ok, events, skipped}
 
       {:ok, <<@magic, version::little-16, _::binary>>} ->
         {:error, {:unknown_version, version}}
 
       _absent_or_unversioned ->
-        with :ok <- File.write(path, <<@magic, @version::little-16>>), do: {:ok, []}
+        with :ok <- File.write(path, <<@magic, @version::little-16>>), do: {:ok, [], 0}
     end
   end
 
   # Decodes records, stopping at a torn or corrupt tail. A record that is
   # intact but cannot be decoded, such as one naming an atom the running code
   # does not have, is skipped.
-  defp decode(<<n::little-16, bin::binary-size(n), crc::little-32, rest::binary>>, acc) do
+  defp decode(<<n::little-16, bin::binary-size(n), crc::little-32, rest::binary>>, acc, skipped) do
     with {:crc, true} <- {:crc, :erlang.crc32(bin) == crc},
          {at, kind, data} when is_integer(at) and is_map(data) <- safe(bin),
          {kind, _} <- List.keyfind(@kinds, kind, 1) do
-      decode(rest, [{at, kind, data} | acc])
+      decode(rest, [{at, kind, data} | acc], skipped)
     else
-      {:crc, false} -> Enum.reverse(acc)
-      _ -> decode(rest, acc)
+      {:crc, false} -> {Enum.reverse(acc), skipped}
+      _ -> decode(rest, acc, skipped + 1)
     end
   end
 
-  defp decode(_tail, acc), do: Enum.reverse(acc)
+  defp decode(_tail, acc, skipped), do: {Enum.reverse(acc), skipped}
 
   defp safe(bin) do
     :erlang.binary_to_term(bin, [:safe])

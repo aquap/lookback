@@ -20,7 +20,9 @@ defmodule Lookback.Warnings do
     no_os_mon: "host metrics need :os_mon in extra_applications",
     definition_changed:
       "a metric's definition changed; its old history is kept under the old definition",
-    value_clamped: "distribution values fell outside :range; widen :range for that metric"
+    value_clamped: "distribution values fell outside :range; widen :range for that metric",
+    events_skipped:
+      "events.log has markers that could not be read at boot, usually because their data holds an atom that does not exist yet; those markers are not shown"
   }
 
   @doc "Raises `code`; returns true when it was not already active."

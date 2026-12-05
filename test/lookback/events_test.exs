@@ -34,7 +34,7 @@ defmodule Lookback.EventsTest do
   test "a changed fingerprint is a deploy", %{tmp_dir: dir} do
     app_dir = Path.join(dir, "lookback")
     File.mkdir_p!(app_dir)
-    {:ok, []} = Events.open(app_dir)
+    {:ok, [], 0} = Events.open(app_dir)
     :ok = Events.append(app_dir, [{1, :boot, %{fingerprint: "old"}}])
     start(dir)
 
@@ -59,10 +59,10 @@ defmodule Lookback.EventsTest do
   end
 
   test "a torn tail is ignored", %{tmp_dir: dir} do
-    {:ok, []} = Events.open(dir)
+    {:ok, [], 0} = Events.open(dir)
     :ok = Events.append(dir, [{1, :mark, %{label: "a"}}, {2, :mark, %{label: "b"}}])
     File.write!(Events.path(dir), <<9, 0, 1, 2>>, [:append])
-    assert {:ok, [{1, :mark, _}, {2, :mark, _}]} = Events.open(dir)
+    assert {:ok, [{1, :mark, _}, {2, :mark, _}], 0} = Events.open(dir)
   end
 
   test "a log from another format version is left untouched", %{tmp_dir: dir} do
