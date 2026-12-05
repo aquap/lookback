@@ -50,4 +50,32 @@ defmodule Lookback.RecordingTest do
     assert rates["2xx"] == [0.0 | List.duplicate(0.0667, 10)]
     assert rates["5xx"] == [0.0 | List.duplicate(0.0167, 9)]
   end
+
+  test "LiveDashboard's Metrics page opens with the last hour" do
+    t0 = div(System.os_time(:second), 60) * 60 - 10 * 60
+    request(1, 200)
+    Flusher.tick(Lookback, at: t0)
+
+    for i <- 1..3 do
+      for ms <- [10, 20, 30], do: request(ms, 200)
+      Flusher.tick(Lookback, at: t0 + i * 60)
+    end
+
+    [latency, count | _] = Lookback.Metrics.default()
+    history = Lookback.metrics_history(latency)
+    assert [%{label: "/users/:id", time: time, measurement: p50} | _] = history
+    assert time == t0 * 1_000_000
+    assert abs(p50 - 20) / 20 <= 0.05
+
+    assert Enum.map(Lookback.metrics_history(count), & &1.measurement) == [0.0, 3.0, 3.0, 3.0]
+
+    {:ok, view, _html} = live(build_conn(), "/dashboard/metrics?nav=phoenix")
+    # LiveDashboard renders each seeded point as a span carrying its label.
+    assert render(view) =~ ~s(data-x="/users/:id")
+  end
+
+  test "metrics_history returns [] when Lookback is not running" do
+    stop_supervised!(TestApp.Telemetry)
+    assert Lookback.metrics_history(hd(Lookback.Metrics.default())) == []
+  end
 end

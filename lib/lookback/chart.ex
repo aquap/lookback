@@ -41,7 +41,14 @@ defmodule Lookback.Chart do
         %{label: label(h.tags), cols: Map.new(columns(kind), &{&1, column(rows, kind, &1, from, width, step)})}
       end
 
-    %{tier: step, start: from, step: if(width == step, do: step, else: div(width, 2)), kind: kind, series: series}
+    %{
+      tier: step,
+      start: from,
+      step: if(width == step, do: step, else: div(width, 2)),
+      kind: kind,
+      columns: columns(kind),
+      series: series
+    }
   end
 
   defp label(tags) when tags == %{}, do: "all"

@@ -38,6 +38,50 @@ defmodule Lookback do
     Supervisor.init([{Lookback.Flusher, opts}], strategy: :one_for_one)
   end
 
+  @doc """
+  History for LiveDashboard's Metrics page: the last 60 minutes of `metric`
+  from the 1-minute tier. Never raises; returns `[]` when Lookback is not
+  running, the metric is not recorded, or anything fails.
+
+      live_dashboard "/dashboard", metrics_history: {Lookback, :metrics_history, []}
+  """
+  def metrics_history(metric, name \\ __MODULE__) do
+    now = System.os_time(:second)
+    from = div(now, 60) * 60 - 3_600
+    %{dir: dir} = config(name)
+    name_strings = Lookback.Series.name(metric)
+    tag_keys = Enum.map(metric.tags, &to_string/1) |> Enum.sort()
+
+    for h <- headers(name),
+        h.name == name_strings,
+        h.tags |> Map.keys() |> Enum.sort() == tag_keys,
+        column = history_column(Lookback.Series.kind(metric), h.kind),
+        {t, row} <- Lookback.Store.File.range(dir, h, 60, from, now),
+        v = row && history_value(column, row),
+        v != nil do
+      %{label: history_label(metric.tags, h.tags), measurement: v, time: t * 1_000_000}
+    end
+  rescue
+    _ -> []
+  catch
+    _, _ -> []
+  end
+
+  defp history_column(:counter, kind) when kind in [:counter, :summary, :distribution], do: :count
+  defp history_column(:summary, kind) when kind in [:summary, :distribution], do: :mean
+  defp history_column(:last_value, :last_value), do: :last
+  defp history_column(:last_value, kind) when kind in [:summary, :distribution], do: :mean
+  defp history_column(:sum, :sum), do: :sum
+  defp history_column(:distribution, :distribution), do: :p50
+  defp history_column(_wanted, _stored), do: nil
+
+  defp history_value(:mean, %{count: c, sum: s}) when c > 0, do: s / c
+  defp history_value(:mean, _row), do: nil
+  defp history_value(column, row), do: row[column]
+
+  defp history_label([], _tags), do: nil
+  defp history_label(keys, tags), do: Enum.map_join(keys, " ", &tags[to_string(&1)])
+
   @doc false
   def table(name) do
     :"#{name |> inspect() |> Macro.underscore() |> String.replace("/", "_")}_meta"
