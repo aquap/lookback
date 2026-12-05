@@ -27,10 +27,15 @@ const { chromium } = require("playwright");
   await row.locator("td").nth(1).click();
   out.restored = await strokes();
 
-  // The measure selector redraws with another measure.
-  await page.selectOption(`${sel} thead select`, "p50");
-  await page.waitForFunction((s) => document.querySelector(`${s} thead select`)?.value === "p50", sel, { timeout: 5000 });
-  out.measure = await page.$eval(`${sel} thead select`, (s) => [...s.options].map((o) => [o.value, o.disabled]));
+  // Each series picks its own measure with a radio; the heading names each group.
+  await row.locator("input[type=radio]").nth(1).check();
+  await page.waitForFunction((s) => [...document.querySelectorAll(`${s} tbody tr`)].some((tr) => tr.textContent.includes("/b") && tr.querySelectorAll("input[type=radio]")[1]?.checked), sel, { timeout: 5000 });
+  await page.waitForTimeout(200);
+  out.measure = await page.$eval(sel, (el) => ({
+    groups: [...el.querySelectorAll("thead tr:first-child th[colspan]")].map((th) => th.textContent),
+    mixed: el.querySelector("thead").textContent.includes("mixed measures"),
+    lines: el.uplot.series.map((s) => s.label),
+  }));
 
   // Hovering a marker shows its details; a click centres the window on it.
   const box = await page.$eval(`${sel} .u-over`, (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });

@@ -65,7 +65,10 @@ defmodule Lookback.RecordingTest do
 
     assert_push_event view,
                       "lookback:data",
-                      %{id: "phoenix-router_dispatch-stop-duration", columns: [:p50]} = latency
+                      %{
+                        id: "phoenix-router_dispatch-stop-duration",
+                        series: [%{measure: :p50} | _]
+                      } = latency
 
     p50 =
       Enum.find(latency.series, &(&1.label == "/users/:id")).cols.p50 |> Enum.reject(&is_nil/1)

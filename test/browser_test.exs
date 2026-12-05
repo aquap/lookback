@@ -91,8 +91,8 @@ defmodule Lookback.BrowserTest do
     assert Enum.all?(result["isolated"], &(&1["show"] == String.starts_with?(&1["label"], "/b")))
     assert Enum.find(result["restored"], &(&1["label"] == "/a"))["show"]
 
-    assert ["min", "p50", "p90", "p99", "p999", "mean", "max"] ==
-             Enum.map(result["measure"], &hd/1)
+    assert result["measure"]["groups"] == ["min", "p50", "p90", "p99", "p99.9", "mean", "max"]
+    assert result["measure"]["mixed"]
 
     assert result["tip"] =~ "release 1.2.0"
     [from, to] = result["centred"]

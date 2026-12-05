@@ -158,6 +158,17 @@ defmodule Lookback.AcceptanceTest do
 
     assert_push_event view, "lookback:data", %{id: @chart} = picked
     assert Enum.map(picked.series, & &1.label) |> Enum.sort() == ["/r1", "/r2"]
+
+    # Each series picks its own measure; the others keep p99.
+    render_hook(view, "lookback:measure", %{
+      "chart" => @chart,
+      "label" => "/r1",
+      "measure" => "p50"
+    })
+
+    assert_push_event view, "lookback:data", %{id: @chart} = mixed
+    assert %{"/r1" => :p50, "/r2" => :p99} == Map.new(mixed.series, &{&1.label, &1.measure})
+    assert %{"p50" => [1.0, 1.0]} = Enum.find(mixed.series, &(&1.label == "/r2")).stats
   end
 
   test "marker kinds toggle off and on" do
@@ -203,7 +214,11 @@ defmodule Lookback.AcceptanceTest do
   # a chart with one series already carries every column.
   defp p50(view, %{series: [_, _ | _]}) do
     render_hook(view, "lookback:measure", %{"chart" => @chart, "measure" => "p50"})
-    assert_push_event view, "lookback:data", %{id: @chart, columns: [:p50]} = payload
+
+    assert_push_event view,
+                      "lookback:data",
+                      %{id: @chart, series: [%{measure: :p50} | _]} = payload
+
     payload
   end
 
