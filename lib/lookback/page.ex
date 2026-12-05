@@ -153,8 +153,16 @@ defmodule Lookback.Page do
     {:noreply, push_charts(socket, from, to, System.os_time(:second))}
   end
 
-  def handle_event("lookback:measure", %{"chart" => id, "measure" => measure}, socket) do
-    socket = update(socket, :measures, &Map.put(&1, id, measure))
+  # A measure for one series, or without a label for every series on the chart.
+  def handle_event("lookback:measure", %{"chart" => id, "measure" => m} = params, socket) do
+    picks =
+      case params do
+        %{"label" => label} -> Map.put(Map.get(socket.assigns.measures, id, %{}), label, m)
+        _ -> %{"*" => m}
+      end
+
+    socket = update(socket, :measures, &Map.put(&1, id, picks))
+
     {from, to} = socket.assigns.window
     {:noreply, push_charts(socket, from, to, System.os_time(:second))}
   end
@@ -185,8 +193,8 @@ defmodule Lookback.Page do
         series ->
           id = chart_id(metric)
 
-          {payload, ranked} =
-            payload(socket, series, from, to, now) |> measure(socket, id) |> choose(socket, id)
+          {payload, ranked} = choose(payload(socket, series, from, to, now), socket, id)
+          payload = measure(payload, socket, id)
 
           push_event(
             socket,
@@ -209,10 +217,13 @@ defmodule Lookback.Page do
   # "all" plus the highest, up to 10 lines.
   @shown 10
 
+  # Default measure per kind on charts with several series; series rank by it.
+  @default_measure %{distribution: "p99", summary: "mean", last_value: "last"}
+
   defp choose(payload, socket, id) do
     ranked =
       payload.series
-      |> Enum.sort_by(&{&1.label != "all", -mean(&1.cols[hd(payload.columns)])})
+      |> Enum.sort_by(&{&1.label != "all", -mean(&1.cols[rank_column(payload)])})
       |> Enum.map(& &1.label)
 
     chosen = Map.get(socket.assigns.selected, id, Enum.take(ranked, @shown))
@@ -231,31 +242,53 @@ defmodule Lookback.Page do
     {payload, ranked}
   end
 
-  # With several series, one measure for all of them, so their lines compare.
-  # Measures no series has a value for in the window are marked unavailable;
-  # a series with values in other measures but none in the chosen one has too
-  # few samples for it.
-  @default_measure %{distribution: "p99", summary: "mean", last_value: "last"}
+  # Series rank by the kind's default measure, so rows keep their place when
+  # one of them switches measure.
+  defp rank_column(payload) do
+    Enum.find(
+      payload.columns,
+      hd(payload.columns),
+      &(Atom.to_string(&1) == @default_measure[payload.kind])
+    )
+  end
+
+  # With several series each row picks its own measure, the kind's default
+  # unless chosen. A measure a series has no value for in the window is
+  # unavailable for it; a series with values in other measures but none in its
+  # chosen one has too few samples for it.
 
   defp measure(%{series: [_, _ | _], columns: [_, _ | _] = columns} = payload, socket, id) do
-    names = Enum.map(columns, &Atom.to_string/1)
-    chosen = Map.get(socket.assigns.measures, id, @default_measure[payload.kind])
-    col = Enum.find(columns, hd(columns), &(Atom.to_string(&1) == chosen))
+    default = @default_measure[payload.kind]
+    chosen = Map.get(socket.assigns.measures, id, %{})
     has? = fn s, c -> Enum.any?(s.cols[c], &(&1 != nil)) end
 
     keep = fn series ->
       for s <- series do
-        sparse = not has?.(s, col) and Enum.any?(columns, &has?.(s, &1))
-        %{s | cols: Map.take(s.cols, [col])} |> Map.put(:sparse, sparse)
+        name = Map.get(chosen, s.label, Map.get(chosen, "*", default))
+        col = Enum.find(columns, hd(columns), &(Atom.to_string(&1) == name))
+        available = for c <- columns, has?.(s, c), do: Atom.to_string(c)
+        values = &Enum.reject(s.cols[&1], fn v -> v == nil end)
+
+        stats =
+          Map.new(columns, fn c ->
+            case values.(c) do
+              [] -> {Atom.to_string(c), nil}
+              vs -> {Atom.to_string(c), [List.last(vs), Enum.max(vs)]}
+            end
+          end)
+
+        %{s | cols: Map.take(s.cols, [col])}
+        |> Map.merge(%{
+          measure: col,
+          available: available,
+          stats: stats,
+          sparse: available != [] and not has?.(s, col)
+        })
       end
     end
 
-    measures =
-      for {c, name} <- Enum.zip(columns, names),
-          do: %{name: name, available: Enum.any?(payload.series, &has?.(&1, c))}
-
     payload
-    |> Map.merge(%{columns: [col], measures: measures})
+    |> Map.merge(%{measures: Enum.map(columns, &Atom.to_string/1), default: default})
     |> Map.update!(:series, keep)
     |> then(fn p -> if p[:compare], do: update_in(p.compare.series, keep), else: p end)
   end
