@@ -96,4 +96,9 @@ defmodule Lookback.AcceptanceTest do
     send(view.pid, :refresh)
     refute_push_event view, "lookback:data", %{id: @chart}, 50
   end
+
+  test "a metric with nothing recorded says so" do
+    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=vm&range=1h")
+    assert_push_event view, "lookback:data", %{id: "vm-memory-total", empty: %{since: nil}}
+  end
 end

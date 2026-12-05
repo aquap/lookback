@@ -37,11 +37,16 @@ defmodule Lookback.Chart do
 
     series =
       for h <- headers do
-        rows = Store.File.range(dir, h, step, from, to)
+        groups =
+          dir
+          |> Store.File.range(h, step, from, to)
+          |> Enum.chunk_by(fn {t, _} -> div(t - from, width) end)
+          |> Enum.map(fn group -> for {_t, row} <- group, row, do: row end)
 
         %{
           label: label(h.tags),
-          cols: Map.new(columns(kind), &{&1, column(rows, kind, &1, from, width, step)})
+          cols: Map.new(columns(kind), &{&1, column(groups, kind, &1, width == step)}),
+          coverage: coverage(groups, step)
         }
       end
 
@@ -58,18 +63,36 @@ defmodule Lookback.Chart do
   defp label(tags) when tags == %{}, do: "all"
   defp label(tags), do: tags |> Enum.sort() |> Enum.map_join(" ", fn {_k, v} -> v end)
 
-  defp column(rows, kind, col, _from, step, step),
-    do: Enum.map(rows, fn {_t, row} -> round3(value(kind, col, row)) end)
+  # One value per display bucket when a bucket is one row, else its low and high.
+  defp column(groups, kind, col, single?) do
+    Enum.flat_map(groups, fn rows ->
+      values = if enough?(col, rows), do: for(r <- rows, v = value(kind, col, r), do: v), else: []
 
-  defp column(rows, kind, col, from, width, _step) do
-    rows
-    |> Enum.chunk_by(fn {t, _} -> div(t - from, width) end)
-    |> Enum.flat_map(fn group ->
-      case for {_t, row} <- group, v = value(kind, col, row), v != nil, do: v do
-        [] -> [nil, nil]
-        values -> [round3(Enum.min(values)), round3(Enum.max(values))]
+      case {values, single?} do
+        {[], true} -> [nil]
+        {[], false} -> [nil, nil]
+        {[v], true} -> [round3(v)]
+        {vs, false} -> [round3(Enum.min(vs)), round3(Enum.max(vs))]
       end
     end)
+  end
+
+  # Quantiles from too few samples are noise: a p99 needs 100, a p99.9 1,000.
+  @min_samples %{p99: 100, p999: 1_000}
+
+  defp enough?(col, rows) do
+    case @min_samples[col] do
+      nil -> true
+      min -> Enum.sum_by(rows, &trunc(&1[:count] || 0)) >= min
+    end
+  end
+
+  # Covered fraction of each display bucket's rows, nil where it has none.
+  defp coverage(groups, step) do
+    for rows <- groups do
+      if rows != [],
+        do: Float.round(Enum.sum_by(rows, & &1.coverage) / (length(rows) * div(step, 60)), 2)
+    end
   end
 
   defp value(_kind, _col, nil), do: nil

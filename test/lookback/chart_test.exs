@@ -1,0 +1,74 @@
+defmodule Lookback.ChartTest do
+  use ExUnit.Case
+
+  import Telemetry.Metrics
+
+  alias Lookback.Test.History
+
+  @moduletag :tmp_dir
+  @metric distribution("test.op.duration")
+
+  setup %{tmp_dir: dir} do
+    start_supervised!(
+      {Lookback,
+       otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: [@metric]}
+    )
+
+    :ok
+  end
+
+  defp payload(from, to, now) do
+    Lookback.Chart.payload(Lookback.config().dir, Lookback.headers(), from, to, now)
+  end
+
+  test "quantiles from too few samples are left out" do
+    now = div(System.os_time(:second), 3_600) * 3_600
+    from = now - 3_600
+
+    History.write(Lookback, @metric, %{}, 60, from..(now - 60), fn t ->
+      count = if t < from + 1_800, do: 50, else: 500
+
+      %{
+        count: count,
+        sum: count * 1.0,
+        min: 1.0,
+        max: 9.0,
+        p50: 2.0,
+        p90: 5.0,
+        p99: 8.0,
+        p999: 9.0
+      }
+    end)
+
+    %{series: [%{cols: cols}]} = payload(from, now, now)
+    {few, many} = Enum.split(cols.p99, 30)
+    assert Enum.all?(few, &is_nil/1) and Enum.all?(many, &(&1 == 8.0))
+    assert Enum.all?(cols.p50, &(&1 == 2.0))
+    assert Enum.all?(cols.p999, &is_nil/1)
+  end
+
+  test "each display bucket carries the covered fraction of its rows" do
+    now = div(System.os_time(:second), 3_600) * 3_600
+    from = now - 60 * 86_400
+
+    History.write(Lookback, @metric, %{}, 3_600, from..(now - 3_600), fn t ->
+      coverage = if t == from, do: 30, else: 60
+
+      %{
+        count: 1,
+        sum: 1.0,
+        min: 1.0,
+        max: 1.0,
+        p50: 1.0,
+        p90: 1.0,
+        p99: nil,
+        p999: nil,
+        coverage: coverage
+      }
+    end)
+
+    %{tier: 3_600, series: [%{coverage: [first | rest]}]} = payload(from, now, now)
+    assert first < 1.0
+    assert Enum.all?(Enum.reject(rest, &is_nil/1), &(&1 == 1.0))
+  end
+end

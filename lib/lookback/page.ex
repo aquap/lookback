@@ -116,7 +116,7 @@ defmodule Lookback.Page do
 
       case for h <- Map.get(headers, name, []), h.kind == kind, do: h do
         [] ->
-          socket
+          push_event(socket, "lookback:data", %{id: chart_id(metric), empty: %{since: nil}})
 
         series ->
           series = series |> Enum.sort_by(&{&1.tags != %{}, Enum.sort(&1.tags)}) |> Enum.take(10)
@@ -125,13 +125,25 @@ defmodule Lookback.Page do
           push_event(
             socket,
             "lookback:data",
-            Map.merge(payload, %{id: chart_id(metric), unit: unit(metric), markers: markers})
+            Map.merge(payload, %{
+              id: chart_id(metric),
+              unit: unit(metric),
+              markers: markers,
+              empty: empty(payload, series)
+            })
           )
       end
     end)
   end
 
   defp push_charts(socket, _from, _to, _now), do: socket
+
+  # A window with no values: says when recording of this metric started.
+  defp empty(payload, headers) do
+    values = for s <- payload.series, {_, col} <- s.cols, v <- col, v != nil, do: v
+
+    if values == [], do: %{since: headers |> Enum.map(& &1.created_at) |> Enum.min()}
+  end
 
   defp markers(lookback, from, to) do
     for {at, kind, data} <- Lookback.events(from, to, lookback),
