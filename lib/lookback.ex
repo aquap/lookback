@@ -2,8 +2,13 @@ defmodule Lookback do
   @moduledoc """
   Keeps LiveDashboard metrics history on local disk for 13 months.
 
-  Add `Lookback` to the children of your Telemetry supervisor. See the
-  README for the router options.
+  Install in three steps:
+
+  1. Add `{:lookback, "~> 1.0"}` to `mix.exs`.
+  2. Add `Lookback` to the children of `MyAppWeb.Telemetry`.
+  3. In the router's `live_dashboard` call, set `metrics: Lookback.Metrics`,
+     `metrics_history: {Lookback, :metrics_history, []}` and
+     `additional_pages: [lookback: Lookback.Page]`.
   """
 
   use Supervisor
@@ -29,16 +34,28 @@ defmodule Lookback do
   def init(opts) do
     opts = Keyword.put_new(opts, :name, __MODULE__)
 
-    case Keyword.get_lazy(opts, :otp_app, fn -> :application.get_application() |> elem_or_nil() end) do
+    case Keyword.get_lazy(opts, :otp_app, fn ->
+           :application.get_application() |> elem_or_nil()
+         end) do
       nil ->
         # A configuration error must not stop the host from booting.
-        Logger.warning("Lookback is not running: it could not infer :otp_app; pass it as an option")
+        Logger.warning(
+          "Lookback is not running: it could not infer :otp_app; pass it as an option"
+        )
+
         :ignore
 
       otp_app ->
         os_mon? = List.keymember?(Application.started_applications(), :os_mon, 0)
         host? = Keyword.get(opts, :host_metrics, true)
-        opts = Keyword.merge(opts, otp_app: otp_app, host_metrics: host? and os_mon?, no_os_mon: host? and not os_mon?)
+
+        opts =
+          Keyword.merge(opts,
+            otp_app: otp_app,
+            host_metrics: host? and os_mon?,
+            no_os_mon: host? and not os_mon?
+          )
+
         poller = if opts[:host_metrics], do: [Lookback.Host.poller(opts[:name])], else: []
         Supervisor.init([{Lookback.Flusher, opts} | poller], strategy: :one_for_one)
     end
@@ -110,7 +127,10 @@ defmodule Lookback do
 
   @doc false
   def events(from, to, name \\ __MODULE__) do
-    :ets.select(table(name, :events), [{{{:"$1", :_}, :"$2", :"$3"}, [{:>=, :"$1", from}, {:"=<", :"$1", to}], [{{:"$1", :"$2", :"$3"}}]}])
+    :ets.select(table(name, :events), [
+      {{{:"$1", :_}, :"$2", :"$3"}, [{:>=, :"$1", from}, {:"=<", :"$1", to}],
+       [{{:"$1", :"$2", :"$3"}}]}
+    ])
   rescue
     ArgumentError -> []
   end

@@ -101,7 +101,9 @@ defmodule Lookback.Bucket do
 
   defp fields(b, :distribution, histogram) do
     quantiles =
-      Map.new(@quantiles, fn {name, q} -> {name, pick(quantile(b.hist, q, histogram), b.q && b.q[name], &max/2)} end)
+      Map.new(@quantiles, fn {name, q} ->
+        {name, pick(quantile(b.hist, q, histogram), b.q && b.q[name], &max/2)}
+      end)
 
     Map.merge(fields(b, :summary, histogram), quantiles)
   end

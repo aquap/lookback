@@ -17,7 +17,11 @@ defmodule Lookback.RecordingTest do
   defp request(ms, status) do
     duration = System.convert_time_unit(ms, :millisecond, :native)
     conn = %Plug.Conn{status: status}
-    :telemetry.execute([:phoenix, :router_dispatch, :stop], %{duration: duration}, %{route: "/users/:id", conn: conn})
+
+    :telemetry.execute([:phoenix, :router_dispatch, :stop], %{duration: duration}, %{
+      route: "/users/:id",
+      conn: conn
+    })
   end
 
   test "requests recorded through telemetry appear on the page once their minute closes" do
@@ -35,11 +39,17 @@ defmodule Lookback.RecordingTest do
 
     {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=1h")
 
-    assert_push_event view, "lookback:data", %{id: "phoenix-router_dispatch-stop-duration", tier: 60} = latency
+    assert_push_event view,
+                      "lookback:data",
+                      %{id: "phoenix-router_dispatch-stop-duration", tier: 60} = latency
+
     # The page's own request registers /dashboard/:page as well.
     assert ["all" | _] = labels = Enum.map(latency.series, & &1.label)
     assert "/users/:id" in labels
-    p50 = Enum.find(latency.series, &(&1.label == "/users/:id")).cols.p50 |> Enum.reject(&is_nil/1)
+
+    p50 =
+      Enum.find(latency.series, &(&1.label == "/users/:id")).cols.p50 |> Enum.reject(&is_nil/1)
+
     assert length(p50) == 10
     assert Enum.all?(p50, &(abs(&1 - 30) / 30 <= 0.05))
 

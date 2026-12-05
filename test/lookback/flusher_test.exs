@@ -16,7 +16,11 @@ defmodule Lookback.FlusherTest do
   ]
 
   setup %{tmp_dir: dir} do
-    start_supervised!({Lookback, otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: @metrics})
+    start_supervised!(
+      {Lookback,
+       otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: @metrics}
+    )
+
     %{dir: Path.join(dir, "lookback")}
   end
 
@@ -54,16 +58,24 @@ defmodule Lookback.FlusherTest do
     end
 
     tens = Store.range(dir, summary, 600, h0, h0 + 3_600)
-    assert Enum.map(tens, fn {_, row} -> {row.count, row.coverage} end) == List.duplicate({20, 10}, 6)
+
+    assert Enum.map(tens, fn {_, row} -> {row.count, row.coverage} end) ==
+             List.duplicate({20, 10}, 6)
 
     counter = header(:counter, ~w(test op count))
-    assert [{_, %{count: 120.0}}, {_, %{count: 120.0}}, {_, %{count: 120.0}}] = Store.range(dir, counter, 3_600, h0, h0 + 3 * 3_600)
+
+    assert [{_, %{count: 120.0}}, {_, %{count: 120.0}}, {_, %{count: 120.0}}] =
+             Store.range(dir, counter, 3_600, h0, h0 + 3 * 3_600)
 
     gauge = header(:last_value, ~w(test gauge value))
-    assert [{_, %{last: 59.0, min: +0.0, max: 59.0}} | _] = Store.range(dir, gauge, 3_600, h0, h0 + 3_600)
+
+    assert [{_, %{last: 59.0, min: +0.0, max: 59.0}} | _] =
+             Store.range(dir, gauge, 3_600, h0, h0 + 3_600)
   end
 
-  test "a minute with no events still gets a row; gauges repeat, summaries leave gaps", %{dir: dir} do
+  test "a minute with no events still gets a row; gauges repeat, summaries leave gaps", %{
+    dir: dir
+  } do
     h0 = 1_800_000_000 - rem(1_800_000_000, 3_600)
     :telemetry.execute([:test, :op], %{duration: 1})
     :telemetry.execute([:test, :gauge], %{value: 0})
@@ -76,7 +88,8 @@ defmodule Lookback.FlusherTest do
     assert [{_, %{count: 1}}, {_, %{count: 0, sum: +0.0, min: nil, max: nil}}] =
              Store.range(dir, header(:summary, ~w(test op duration)), 60, h0, h0 + 120)
 
-    assert [{_, %{last: 7.0}}, {_, %{last: 7.0}}] = Store.range(dir, header(:last_value, ~w(test gauge value)), 60, h0, h0 + 120)
+    assert [{_, %{last: 7.0}}, {_, %{last: 7.0}}] =
+             Store.range(dir, header(:last_value, ~w(test gauge value)), 60, h0, h0 + 120)
   end
 
   test "distribution quantiles are within the configured relative error", %{dir: dir} do
@@ -94,7 +107,13 @@ defmodule Lookback.FlusherTest do
     :telemetry.execute([:test, :op], %{duration: 1})
     Flusher.tick(Lookback, at: h0)
 
-    tasks = for _ <- 1..8, do: Task.async(fn -> for _ <- 1..5_000, do: :telemetry.execute([:test, :op], %{duration: 1}) end)
+    tasks =
+      for _ <- 1..8,
+          do:
+            Task.async(fn ->
+              for _ <- 1..5_000, do: :telemetry.execute([:test, :op], %{duration: 1})
+            end)
+
     for i <- 1..20, do: Flusher.tick(Lookback, at: h0 + i * 60)
     Task.await_many(tasks, 30_000)
     for i <- 21..22, do: Flusher.tick(Lookback, at: h0 + i * 60)
@@ -117,13 +136,19 @@ defmodule Lookback.FlusherTest do
     summary = Enum.find(Store.headers(dir), fn {:ok, h} -> h.kind == :summary end) |> elem(1)
     assert [{_, %{count: 63, coverage: 31}}] = Store.range(dir, summary, 3_600, h0, h0 + 3_600)
 
-    start_supervised!({Lookback, otp_app: :lookback, host_metrics: false, path: tmp, ticker: false, metrics: @metrics})
+    start_supervised!(
+      {Lookback,
+       otp_app: :lookback, host_metrics: false, path: tmp, ticker: false, metrics: @metrics}
+    )
+
     # Its first event registers the series again and is dropped.
     op.(1)
     :sys.get_state(Flusher.name(Lookback))
     for i <- 31..60, do: op.(2) && Flusher.tick(Lookback, at: h0 + i * 60)
 
     assert [{_, %{count: 123, coverage: 60}}] = Store.range(dir, summary, 3_600, h0, h0 + 3_600)
-    assert [{_, %{count: 5, coverage: 1}}] = Store.range(dir, summary, 60, h0 + 30 * 60, h0 + 31 * 60)
+
+    assert [{_, %{count: 5, coverage: 1}}] =
+             Store.range(dir, summary, 60, h0 + 30 * 60, h0 + 31 * 60)
   end
 end

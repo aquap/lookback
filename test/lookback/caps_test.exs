@@ -9,7 +9,11 @@ defmodule Lookback.CapsTest do
   @moduletag :tmp_dir
 
   defp start(dir, metrics, opts \\ []) do
-    start_supervised!({Lookback, [otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: metrics] ++ opts})
+    start_supervised!(
+      {Lookback,
+       [otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: metrics] ++
+         opts}
+    )
   end
 
   defp sync, do: :sys.get_state(Flusher.name(Lookback))
@@ -27,7 +31,13 @@ defmodule Lookback.CapsTest do
     start(dir, [counter("test.op.count", tags: [:user])], max_series_per_metric: 3)
     log = capture_log(fn -> for u <- 1..6, _ <- 1..2, do: event(%{user: u}) end)
 
-    assert labels() == [%{"user" => "1"}, %{"user" => "2"}, %{"user" => "3"}, %{"user" => "other"}]
+    assert labels() == [
+             %{"user" => "1"},
+             %{"user" => "2"},
+             %{"user" => "3"},
+             %{"user" => "other"}
+           ]
+
     assert [%{code: :series_cap, details: %{metric: "test.op.count"}}] = Lookback.warnings()
     assert log =~ "series_cap"
 
@@ -37,7 +47,9 @@ defmodule Lookback.CapsTest do
   end
 
   test "the per-metric cap can be set on the metric", %{tmp_dir: dir} do
-    metric = counter("test.op.count", tags: [:user], reporter_options: [lookback: [max_series: 1]])
+    metric =
+      counter("test.op.count", tags: [:user], reporter_options: [lookback: [max_series: 1]])
+
     start(dir, [metric])
     capture_log(fn -> for u <- 1..3, do: event(%{user: u}) end)
     assert labels() == [%{"user" => "1"}, %{"user" => "other"}]
@@ -49,17 +61,28 @@ defmodule Lookback.CapsTest do
 
     log =
       capture_log(fn ->
-        for route <- ["/dashboard", "/dashboard/:page", "/nope", "/nope"], _ <- 1..2,
+        for route <- ["/dashboard", "/dashboard/:page", "/nope", "/nope"],
+            _ <- 1..2,
             do: event(%{route: route, conn: conn})
       end)
 
-    assert labels() == [%{"route" => "/dashboard"}, %{"route" => "/dashboard/:page"}, %{"route" => "unmatched"}]
+    assert labels() == [
+             %{"route" => "/dashboard"},
+             %{"route" => "/dashboard/:page"},
+             %{"route" => "unmatched"}
+           ]
+
     assert [%{code: :unknown_route}] = Lookback.warnings()
     assert log =~ "/nope"
   end
 
   test "the global cap counts every metric", %{tmp_dir: dir} do
-    start(dir, [counter("test.op.count", tags: [:user]), summary("test.op.duration", tags: [:user])], max_series: 3)
+    start(
+      dir,
+      [counter("test.op.count", tags: [:user]), summary("test.op.duration", tags: [:user])],
+      max_series: 3
+    )
+
     capture_log(fn -> for u <- 1..3, _ <- 1..2, do: event(%{user: u}) end)
     assert [%{code: :global_cap}] = Lookback.warnings()
     assert length(labels()) == 5
@@ -73,7 +96,9 @@ defmodule Lookback.CapsTest do
     start(dir, [summary("test.op.duration", unit: {:native, :millisecond})])
     capture_log(fn -> event(%{}) end)
 
-    assert [%{code: :definition_changed, details: %{metric: "test.op.duration"}}] = Lookback.warnings()
+    assert [%{code: :definition_changed, details: %{metric: "test.op.duration"}}] =
+             Lookback.warnings()
+
     assert Lookback.headers() |> Enum.map(& &1.unit) |> Enum.sort() == ["millisecond", "unit"]
   end
 end

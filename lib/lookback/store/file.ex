@@ -37,8 +37,11 @@ defmodule Lookback.Store.File do
   @doc "Reads every header under `dir`: a list of `{:ok, header}` or `{:error, id, reason}`."
   def headers(dir) do
     case File.ls(Path.join(dir, "series")) do
-      {:ok, files} -> for file <- files, Path.extname(file) == ".lkb", do: read_header(dir, Path.rootname(file))
-      {:error, _} -> []
+      {:ok, files} ->
+        for file <- files, Path.extname(file) == ".lkb", do: read_header(dir, Path.rootname(file))
+
+      {:error, _} ->
+        []
     end
   end
 
@@ -65,7 +68,9 @@ defmodule Lookback.Store.File do
   """
   def put(dir, rows) do
     rows
-    |> Enum.group_by(fn {header, _, _, _} -> header end, fn {header, step, t, row} -> locate(header, step, t, row) end)
+    |> Enum.group_by(fn {header, _, _, _} -> header end, fn {header, step, t, row} ->
+      locate(header, step, t, row)
+    end)
     |> Enum.reduce_while(:ok, fn {header, writes}, :ok ->
       case write(path(dir, header.id), writes) do
         :ok -> {:cont, :ok}
@@ -102,7 +107,10 @@ defmodule Lookback.Store.File do
     first = slot(tier, from)
     to = from + n * step
 
-    chunks = if first + n <= tier.length, do: [{first, n}], else: [{first, tier.length - first}, {0, first + n - tier.length}]
+    chunks =
+      if first + n <= tier.length,
+        do: [{first, n}],
+        else: [{first, tier.length - first}, {0, first + n - tier.length}]
 
     case :file.open(path(dir, header.id), [:read, :raw, :binary]) do
       {:ok, fd} ->
@@ -138,7 +146,11 @@ defmodule Lookback.Store.File do
     end
   end
 
-  defp tier!(header, step), do: Enum.find(header.tiers, &(&1.step == step)) || raise(ArgumentError, "no tier with step #{step}")
+  defp tier!(header, step),
+    do:
+      Enum.find(header.tiers, &(&1.step == step)) ||
+        raise(ArgumentError, "no tier with step #{step}")
+
   defp slot(tier, t), do: rem(div(t, tier.step), tier.length)
   defp offset(tier, t), do: tier.offset + slot(tier, t) * tier.row_size
 end

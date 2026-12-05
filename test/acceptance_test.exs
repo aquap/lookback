@@ -20,12 +20,29 @@ defmodule Lookback.AcceptanceTest do
 
   test "13 months of request latency, then a zoom into one day" do
     now = System.os_time(:second)
-    metric = Enum.find(Lookback.Metrics.default(), &(&1.name == [:phoenix, :router_dispatch, :stop, :duration]))
+
+    metric =
+      Enum.find(
+        Lookback.Metrics.default(),
+        &(&1.name == [:phoenix, :router_dispatch, :stop, :duration])
+      )
+
     spike_at = div(now - 200 * @day, @hour) * @hour
 
     hourly = fn t ->
-      p99 = if t == spike_at, do: 1_500.0, else: 40.0 + 20.0 * :math.sin(2 * :math.pi() * t / @day)
-      %{count: 3_600, sum: 72_000.0, min: 2.0, max: p99 * 1.5, p50: 20.0, p90: 30.0, p99: p99, p999: p99 * 1.2}
+      p99 =
+        if t == spike_at, do: 1_500.0, else: 40.0 + 20.0 * :math.sin(2 * :math.pi() * t / @day)
+
+      %{
+        count: 3_600,
+        sum: 72_000.0,
+        min: 2.0,
+        max: p99 * 1.5,
+        p50: 20.0,
+        p90: 30.0,
+        p99: p99,
+        p999: p99 * 1.2
+      }
     end
 
     History.write(Lookback, metric, %{}, @hour, (now - 400 * @day)..now, hourly)
@@ -44,7 +61,10 @@ defmodule Lookback.AcceptanceTest do
     from = div(now - 10 * @day, @day) * @day
     render_hook(view, "lookback:zoom", %{"from" => from, "to" => from + @day})
 
-    assert_push_event view, "lookback:data", %{id: @chart, tier: 600, start: ^from, step: 600} = day
+    assert_push_event view,
+                      "lookback:data",
+                      %{id: @chart, tier: 600, start: ^from, step: 600} = day
+
     assert %{cols: %{p50: p50}} = Enum.find(day.series, &(&1.label == "all"))
     assert length(p50) == 144
   end

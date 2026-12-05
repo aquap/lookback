@@ -33,8 +33,12 @@ defmodule Lookback.Migrations do
 
   @doc "Migration events for versions not in `known` (a set of `{repo, version}`)."
   def new_events(results, known) do
-    for {repo, rows} <- results, is_list(rows), [version, inserted_at] <- rows,
-        repo = inspect(repo), version = to_string(version), {repo, version} not in known do
+    for {repo, rows} <- results,
+        is_list(rows),
+        [version, inserted_at] <- rows,
+        repo = inspect(repo),
+        version = to_string(version),
+        {repo, version} not in known do
       {unix(inserted_at), :migration, %{repo: repo, version: version}}
     end
     |> Enum.sort()

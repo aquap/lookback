@@ -11,10 +11,17 @@ defmodule Lookback.WarningsTest do
   alias Lookback.Flusher
 
   @moduletag :tmp_dir
-  @metrics [summary("test.op.duration"), distribution("test.dist.value", reporter_options: [lookback: [range: {1, 100}]])]
+  @metrics [
+    summary("test.op.duration"),
+    distribution("test.dist.value", reporter_options: [lookback: [range: {1, 100}]])
+  ]
 
   defp start(opts) do
-    start_supervised!({Lookback, [otp_app: :lookback, host_metrics: false, ticker: false, metrics: @metrics] ++ opts})
+    start_supervised!(
+      {Lookback,
+       [otp_app: :lookback, host_metrics: false, ticker: false, metrics: @metrics] ++ opts}
+    )
+
     :sys.get_state(Flusher.name(Lookback))
   end
 
@@ -76,7 +83,11 @@ defmodule Lookback.WarningsTest do
 
   test "a raising tag_values function is caught and reported", %{tmp_dir: dir} do
     metric = counter("test.bad.count", tags: [:x], tag_values: fn _ -> raise "boom" end)
-    start_supervised!({Lookback, otp_app: :lookback, host_metrics: false, ticker: false, metrics: [metric], path: dir})
+
+    start_supervised!(
+      {Lookback,
+       otp_app: :lookback, host_metrics: false, ticker: false, metrics: [metric], path: dir}
+    )
 
     capture_log(fn ->
       :telemetry.execute([:test, :bad], %{})

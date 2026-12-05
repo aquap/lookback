@@ -11,11 +11,19 @@ defmodule Lookback.Metrics do
   @doc "Phoenix request, error and LiveView socket metrics."
   def phoenix do
     [
-      distribution("phoenix.router_dispatch.stop.duration", tags: [:route], unit: {:native, :millisecond}),
-      counter("phoenix.router_dispatch.stop.count", tags: [:status_class], tag_values: &status_class/1),
+      distribution("phoenix.router_dispatch.stop.duration",
+        tags: [:route],
+        unit: {:native, :millisecond}
+      ),
+      counter("phoenix.router_dispatch.stop.count",
+        tags: [:status_class],
+        tag_values: &status_class/1
+      ),
       counter("phoenix.router_dispatch.exception.count", tags: [:route]),
       distribution("phoenix.endpoint.stop.duration", unit: {:native, :millisecond}),
-      counter("phoenix.socket_connected.count", keep: &(&1[:user_socket] == Phoenix.LiveView.Socket))
+      counter("phoenix.socket_connected.count",
+        keep: &(&1[:user_socket] == Phoenix.LiveView.Socket)
+      )
     ]
   end
 
@@ -23,7 +31,9 @@ defmodule Lookback.Metrics do
   def repo(repo) do
     prefix =
       repo.config()
-      |> Keyword.get_lazy(:telemetry_prefix, fn -> repo |> Module.split() |> Enum.map(&Macro.underscore/1) end)
+      |> Keyword.get_lazy(:telemetry_prefix, fn ->
+        repo |> Module.split() |> Enum.map(&Macro.underscore/1)
+      end)
       |> Enum.join(".")
 
     for m <- ~w(total_time query_time queue_time decode_time) do
@@ -46,7 +56,11 @@ defmodule Lookback.Metrics do
   application, and `vm/0`.
   """
   def default do
-    repos = for {app, _, _} <- Application.loaded_applications(), repo <- Application.get_env(app, :ecto_repos, []), do: repo
+    repos =
+      for {app, _, _} <- Application.loaded_applications(),
+          repo <- Application.get_env(app, :ecto_repos, []),
+          do: repo
+
     phoenix() ++ Enum.flat_map(repos, &repo/1) ++ vm()
   end
 

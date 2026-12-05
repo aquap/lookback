@@ -12,7 +12,12 @@ defmodule Lookback.RowTest do
   end
 
   defp kind_row do
-    gen all kind <- member_of(Row.kinds()), row <- row(kind), t <- integer(), cov <- integer(0..255) do
+    gen all(
+          kind <- member_of(Row.kinds()),
+          row <- row(kind),
+          t <- integer(),
+          cov <- integer(0..255)
+        ) do
       {kind, row, t, cov}
     end
   end
@@ -23,7 +28,7 @@ defmodule Lookback.RowTest do
   end
 
   property "decode inverts encode, within f32 precision for quantiles" do
-    check all {kind, row, t, cov} <- kind_row() do
+    check all({kind, row, t, cov} <- kind_row()) do
       bin = Row.encode(kind, t, row, cov)
       assert byte_size(bin) == Row.size(kind)
       decoded = Row.decode(kind, bin, t)
@@ -31,16 +36,25 @@ defmodule Lookback.RowTest do
 
       for {field, v} <- row do
         case {v, decoded[field]} do
-          {nil, got} -> assert got == nil or (field == :count and got == 0)
-          {v, got} when field in [:p50, :p90, :p99, :p999] -> assert_in_delta got, v, abs(v) * 1.0e-6 + 1.0e-6
-          {v, got} -> assert got == v
+          {nil, got} ->
+            assert got == nil or (field == :count and got == 0)
+
+          {v, got} when field in [:p50, :p90, :p99, :p999] ->
+            assert_in_delta got, v, abs(v) * 1.0e-6 + 1.0e-6
+
+          {v, got} ->
+            assert got == v
         end
       end
     end
   end
 
   property "a row for another bucket, or with any flipped byte, decodes as nil" do
-    check all {kind, row, t, cov} <- kind_row(), i <- integer(0..(Row.size(kind) - 1)), bit <- integer(0..7) do
+    check all(
+            {kind, row, t, cov} <- kind_row(),
+            i <- integer(0..(Row.size(kind) - 1)),
+            bit <- integer(0..7)
+          ) do
       bin = Row.encode(kind, t, row, cov)
       assert Row.decode(kind, bin, t + 1) == nil
 

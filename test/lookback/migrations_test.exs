@@ -15,7 +15,11 @@ defmodule Lookback.MigrationsTest do
   setup %{tmp_dir: dir} do
     Application.put_env(:lookback, :ecto_repos, [Repo])
     on_exit(fn -> Application.delete_env(:lookback, :ecto_repos) end)
-    start_supervised!({Lookback, otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: []})
+
+    start_supervised!(
+      {Lookback, otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: []}
+    )
+
     :ok
   end
 
@@ -32,11 +36,15 @@ defmodule Lookback.MigrationsTest do
     tick(1_700_000_040)
     assert migrations() == []
 
-    start_supervised!({Repo, [[20240101000000, ~N[2024-01-01 00:00:00]]]})
+    start_supervised!({Repo, [[20_240_101_000_000, ~N[2024-01-01 00:00:00]]]})
     tick(1_700_000_100)
     wait_for(fn -> migrations() == [{1_704_067_200, "20240101000000"}] end)
 
-    Repo.put([[20240101000000, ~N[2024-01-01 00:00:00]], [20250101000000, ~N[2025-01-01 00:00:00]]])
+    Repo.put([
+      [20_240_101_000_000, ~N[2024-01-01 00:00:00]],
+      [20_250_101_000_000, ~N[2025-01-01 00:00:00]]
+    ])
+
     tick(1_700_000_160)
     assert length(migrations()) == 1
 

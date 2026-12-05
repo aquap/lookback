@@ -25,7 +25,10 @@ defmodule Lookback.Series do
   def histogram(_metric), do: nil
 
   def definition_hash(metric) do
-    term = {name(metric), kind(metric), Enum.sort(metric.tags), to_string(metric.unit), histogram(metric), Header.version()}
+    term =
+      {name(metric), kind(metric), Enum.sort(metric.tags), to_string(metric.unit),
+       histogram(metric), Header.version()}
+
     :crypto.hash(:sha256, :erlang.term_to_binary(term))
   end
 
@@ -33,7 +36,10 @@ defmodule Lookback.Series do
 
   def id(metric, tags) do
     term = {name(metric), Enum.sort(tags(tags)), definition_hash(metric)}
-    :crypto.hash(:sha256, :erlang.term_to_binary(term)) |> Base.encode16(case: :lower) |> binary_part(0, 32)
+
+    :crypto.hash(:sha256, :erlang.term_to_binary(term))
+    |> Base.encode16(case: :lower)
+    |> binary_part(0, 32)
   end
 
   def header(metric, tags, tiers, now) do

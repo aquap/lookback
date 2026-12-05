@@ -10,7 +10,11 @@ defmodule Lookback.HostTest do
 
   test "host metrics need os_mon, and say so", %{tmp_dir: dir} do
     Application.stop(:os_mon)
-    capture_log(fn -> start_supervised!({Lookback, otp_app: :lookback, path: dir, ticker: false, metrics: []}) end)
+
+    capture_log(fn ->
+      start_supervised!({Lookback, otp_app: :lookback, path: dir, ticker: false, metrics: []})
+    end)
+
     :sys.get_state(Flusher.name(Lookback))
     assert [%{code: :no_os_mon}] = Lookback.warnings()
   end
@@ -28,7 +32,9 @@ defmodule Lookback.HostTest do
     Flusher.tick(Lookback, at: t0 + 60)
 
     names = Lookback.headers() |> Enum.map(&Enum.join(&1.name, ".")) |> Enum.uniq() |> Enum.sort()
-    assert names == ~w(lookback.host.cpu.utilisation lookback.host.disk.free lookback.host.memory.total lookback.host.memory.used)
+
+    assert names ==
+             ~w(lookback.host.cpu.utilisation lookback.host.disk.free lookback.host.memory.total lookback.host.memory.used)
 
     total = Enum.find(Lookback.headers(), &(&1.name == ~w(lookback host memory total)))
     assert [{_, %{last: bytes}}] = Store.range(Path.join(dir, "lookback"), total, 60, t0, t0 + 60)

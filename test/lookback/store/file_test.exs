@@ -36,20 +36,32 @@ defmodule Lookback.Store.FileTest do
   test "an empty file reads as all gaps", %{tmp_dir: dir} do
     h = header()
     :ok = Store.create(dir, h)
-    assert Store.range(dir, h, 60, 600, 900) == [{600, nil}, {660, nil}, {720, nil}, {780, nil}, {840, nil}]
+
+    assert Store.range(dir, h, 60, 600, 900) == [
+             {600, nil},
+             {660, nil},
+             {720, nil},
+             {780, nil},
+             {840, nil}
+           ]
   end
 
   property "rows read back from the ring; rows from an earlier lap read as gaps", %{tmp_dir: dir} do
     h = header([{60, 7}])
     :ok = Store.create(dir, h)
 
-    check all start <- integer(0..10_000), n <- integer(1..7), laps <- integer(1..3) do
+    check all(start <- integer(0..10_000), n <- integer(1..7), laps <- integer(1..3)) do
       t0 = start * 60
-      rows = for i <- 0..(n - 1), do: {t0 + i * 60, %{count: i, sum: i * 1.0, min: 0.0, max: i * 2.0}}
+
+      rows =
+        for i <- 0..(n - 1), do: {t0 + i * 60, %{count: i, sum: i * 1.0, min: 0.0, max: i * 2.0}}
+
       old = t0 - laps * 7 * 60
       :ok = Store.put(dir, for({t, r} <- rows, do: {h, 60, t, r}))
 
-      assert Store.range(dir, h, 60, t0, t0 + n * 60) == for({t, r} <- rows, do: {t, Map.put(r, :coverage, 1)})
+      assert Store.range(dir, h, 60, t0, t0 + n * 60) ==
+               for({t, r} <- rows, do: {t, Map.put(r, :coverage, 1)})
+
       assert Enum.all?(Store.range(dir, h, 60, old, old + n * 60), fn {_, row} -> row == nil end)
     end
   end

@@ -8,7 +8,10 @@ defmodule Lookback.EventsTest do
   @moduletag :tmp_dir
 
   defp start(dir) do
-    start_supervised!({Lookback, otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: []})
+    start_supervised!(
+      {Lookback, otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: []}
+    )
+
     :sys.get_state(Flusher.name(Lookback))
   end
 
@@ -27,7 +30,13 @@ defmodule Lookback.EventsTest do
     File.mkdir_p!(app_dir)
     :ok = Events.append(app_dir, [{1, :boot, %{fingerprint: "old"}}])
     start(dir)
-    assert [{_, :deploy, %{vsn: "0.1.0", fingerprint: fp}}] = Enum.filter(Lookback.events(0, System.os_time(:second) + 1), &(elem(&1, 1) == :deploy))
+
+    assert [{_, :deploy, %{vsn: "0.1.0", fingerprint: fp}}] =
+             Enum.filter(
+               Lookback.events(0, System.os_time(:second) + 1),
+               &(elem(&1, 1) == :deploy)
+             )
+
     assert fp == Events.fingerprint(:lookback)
   end
 

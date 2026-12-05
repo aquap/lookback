@@ -4,8 +4,12 @@ defmodule Lookback.Host do
 
   import Telemetry.Metrics
 
+  # :os_mon is the host's dependency, not Lookback's.
+  @compile {:no_warn_undefined, [:cpu_sup, :memsup, :disksup]}
+
   def poller(name) do
-    {:telemetry_poller, measurements: [{__MODULE__, :measure, []}], period: 10_000, name: Module.concat(name, Poller)}
+    {:telemetry_poller,
+     measurements: [{__MODULE__, :measure, []}], period: 10_000, name: Module.concat(name, Poller)}
   end
 
   def metrics do
@@ -23,7 +27,10 @@ defmodule Lookback.Host do
     memory = Map.new(:memsup.get_system_memory_data())
     total = memory[:total_memory] || memory[:system_total_memory]
     available = memory[:available_memory] || memory[:free_memory]
-    if total && available, do: :telemetry.execute([:lookback, :host, :memory], %{used: total - available, total: total})
+
+    if total && available,
+      do:
+        :telemetry.execute([:lookback, :host, :memory], %{used: total - available, total: total})
 
     for {mount, kbytes, used_percent} <- :disksup.get_disk_data(), kbytes > 0 do
       free = round(kbytes * 1024 * (100 - used_percent) / 100)

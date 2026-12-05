@@ -50,14 +50,26 @@ defmodule Lookback.Page do
   def mount(_params, %{lookback: lookback}, socket) do
     config = Lookback.config(lookback)
     groups = if config, do: groups(config.metrics), else: []
-    {:ok, assign(socket, lookback: lookback, config: config, groups: groups, uplot_css: @uplot_css)}
+
+    {:ok,
+     assign(socket, lookback: lookback, config: config, groups: groups, uplot_css: @uplot_css)}
   end
 
   @impl true
   def handle_params(params, _uri, socket) do
-    range = if List.keymember?(@ranges, params["range"], 0), do: params["range"], else: @default_range
-    group = List.keyfind(socket.assigns.groups, params["nav"], 0) || List.first(socket.assigns.groups)
-    socket = assign(socket, range: range, group: group, warnings: Lookback.warnings(socket.assigns.lookback))
+    range =
+      if List.keymember?(@ranges, params["range"], 0), do: params["range"], else: @default_range
+
+    group =
+      List.keyfind(socket.assigns.groups, params["nav"], 0) || List.first(socket.assigns.groups)
+
+    socket =
+      assign(socket,
+        range: range,
+        group: group,
+        warnings: Lookback.warnings(socket.assigns.lookback)
+      )
+
     if connected?(socket), do: send(self(), :load)
     {:noreply, socket}
   end
@@ -93,7 +105,12 @@ defmodule Lookback.Page do
         series ->
           series = series |> Enum.sort_by(&{&1.tags != %{}, Enum.sort(&1.tags)}) |> Enum.take(10)
           payload = Chart.payload(socket.assigns.config.dir, series, from, to, now)
-          push_event(socket, "lookback:data", Map.merge(payload, %{id: chart_id(metric), unit: unit(metric), markers: markers}))
+
+          push_event(
+            socket,
+            "lookback:data",
+            Map.merge(payload, %{id: chart_id(metric), unit: unit(metric), markers: markers})
+          )
       end
     end)
   end
@@ -101,7 +118,8 @@ defmodule Lookback.Page do
   defp push_charts(socket, _from, _to, _now), do: socket
 
   defp markers(lookback, from, to) do
-    for {at, kind, data} <- Lookback.events(from, to, lookback), kind in [:deploy, :restart, :migration, :mark] do
+    for {at, kind, data} <- Lookback.events(from, to, lookback),
+        kind in [:deploy, :restart, :migration, :mark] do
       %{at: at, kind: kind, label: marker_label(kind, data)}
     end
   end
@@ -118,7 +136,9 @@ defmodule Lookback.Page do
   end
 
   defp group_name(metric) do
-    Keyword.get_lazy(metric.reporter_options, :nav, fn -> metric.name |> hd() |> Atom.to_string() end)
+    Keyword.get_lazy(metric.reporter_options, :nav, fn ->
+      metric.name |> hd() |> Atom.to_string()
+    end)
   end
 
   defp chart_id(metric), do: Enum.join(metric.name, "-")
@@ -127,20 +147,33 @@ defmodule Lookback.Page do
   @impl true
   def render(assigns) do
     ~H"""
-    <style nonce={@csp_nonces.style}>{@uplot_css}</style>
+    <style nonce={@csp_nonces.style}>
+      {@uplot_css}
+    </style>
     {hook_script()}
     <p :if={@config == nil}>Lookback is not running.</p>
     <.card :if={@warnings != []} title="Lookback warnings">
-      <p :for={w <- @warnings}><code>{w.code}</code> {w.message} (since {DateTime.from_unix!(w.since)})</p>
+      <p :for={w <- @warnings}>
+        <code>{w.code}</code> {w.message} (since {DateTime.from_unix!(w.since)})
+      </p>
     </.card>
     <.live_nav_bar :if={@groups != []} id="lookback-nav" page={@page} extra_params={["range"]}>
       <:item :for={{name, metrics} <- @groups} name={name}>
         <div class="lookback-ranges">
-          <.link :for={{range, _} <- ranges()} patch={live_dashboard_path(@socket, @page, nav: name, range: range)}
-            class={if range == @range, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}>{range}</.link>
+          <.link
+            :for={{range, _} <- ranges()}
+            patch={live_dashboard_path(@socket, @page, nav: name, range: range)}
+            class={if range == @range, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
+          >{range}</.link>
         </div>
         <.card :for={metric <- metrics} title={Enum.join(metric.name, ".")}>
-          <div id={chart_id(metric)} phx-hook=".LookbackChart" phx-update="ignore" data-unit={unit(metric)}></div>
+          <div
+            id={chart_id(metric)}
+            phx-hook=".LookbackChart"
+            phx-update="ignore"
+            data-unit={unit(metric)}
+          >
+          </div>
         </.card>
       </:item>
     </.live_nav_bar>

@@ -38,7 +38,11 @@ defmodule Lookback.Chart do
     series =
       for h <- headers do
         rows = Store.File.range(dir, h, step, from, to)
-        %{label: label(h.tags), cols: Map.new(columns(kind), &{&1, column(rows, kind, &1, from, width, step)})}
+
+        %{
+          label: label(h.tags),
+          cols: Map.new(columns(kind), &{&1, column(rows, kind, &1, from, width, step)})
+        }
       end
 
     %{
@@ -54,7 +58,8 @@ defmodule Lookback.Chart do
   defp label(tags) when tags == %{}, do: "all"
   defp label(tags), do: tags |> Enum.sort() |> Enum.map_join(" ", fn {_k, v} -> v end)
 
-  defp column(rows, kind, col, _from, step, step), do: Enum.map(rows, fn {_t, row} -> round3(value(kind, col, row)) end)
+  defp column(rows, kind, col, _from, step, step),
+    do: Enum.map(rows, fn {_t, row} -> round3(value(kind, col, row)) end)
 
   defp column(rows, kind, col, from, width, _step) do
     rows
@@ -78,6 +83,9 @@ defmodule Lookback.Chart do
 
   defp round3(v) do
     digits = 2 - floor(:math.log10(abs(v)))
-    if digits >= 0, do: Float.round(v / 1, min(digits, 15)), else: round(v / 10 ** -digits) * 10.0 ** -digits
+
+    if digits >= 0,
+      do: Float.round(v / 1, min(digits, 15)),
+      else: round(v / 10 ** -digits) * 10.0 ** -digits
   end
 end

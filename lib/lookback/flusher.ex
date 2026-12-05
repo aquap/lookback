@@ -35,11 +35,24 @@ defmodule Lookback.Flusher do
     series = :ets.new(:series, [:public, read_concurrency: true])
     last = :ets.new(:last, [:public, write_concurrency: true])
     parity = :atomics.new(1, [])
-    events = :ets.new(Lookback.table(config.name, :events), [:named_table, :ordered_set, :public, read_concurrency: true])
+
+    events =
+      :ets.new(Lookback.table(config.name, :events), [
+        :named_table,
+        :ordered_set,
+        :public,
+        read_concurrency: true
+      ])
+
     :ets.insert(meta, {:config, config})
 
-    specs = config.metrics |> Enum.with_index(fn m, i -> Recorder.spec(i, m) end) |> List.to_tuple()
-    handlers = attach(config.name, specs, %{parity: parity, series: series, last: last, flusher: self()})
+    specs =
+      config.metrics |> Enum.with_index(fn m, i -> Recorder.spec(i, m) end) |> List.to_tuple()
+
+    groups = groups(specs)
+
+    handlers =
+      attach(config.name, groups, %{parity: parity, series: series, last: last, flusher: self()})
 
     state = %{
       config: config,
@@ -52,6 +65,7 @@ defmodule Lookback.Flusher do
       last: last,
       parity: parity,
       specs: specs,
+      groups: groups,
       handlers: handlers,
       series: %{},
       # Start of the minute currently being recorded, and a closed half still
@@ -90,14 +104,30 @@ defmodule Lookback.Flusher do
     }
   end
 
-  defp attach(name, specs, config) do
+  # Specs grouped by event, then by shared tags: %{gid => {event, tags, tag_values, specs}}.
+  defp groups(specs) do
     specs
     |> Tuple.to_list()
     |> Enum.group_by(& &1.metric.event_name)
-    |> Enum.map(fn {event, specs} ->
+    |> Enum.flat_map(fn {event, specs} ->
+      for {tags, tv, specs} <- Recorder.groups(specs), do: {event, tags, tv, specs}
+    end)
+    |> Enum.with_index(fn group, gid -> {gid, group} end)
+    |> Map.new()
+  end
+
+  defp attach(name, groups, config) do
+    groups
+    |> Enum.group_by(fn {_gid, {event, _, _, _}} -> event end, fn {gid, {_, tags, tv, specs}} ->
+      {gid, tags, tv, specs}
+    end)
+    |> Enum.map(fn {event, groups} ->
       id = {name, event}
       :telemetry.detach(id)
-      :ok = :telemetry.attach(id, event, &Recorder.handle_event/4, Map.put(config, :specs, specs))
+
+      :ok =
+        :telemetry.attach(id, event, &Recorder.handle_event/4, Map.put(config, :groups, groups))
+
       id
     end)
   end
@@ -122,7 +152,12 @@ defmodule Lookback.Flusher do
     Enum.each(log, &insert_event(state, &1))
     app = state.config.otp_app
     vsn = to_string(Application.spec(app, :vsn))
-    record_events(state, Events.boot_events(log, Events.fingerprint(app), vsn, System.os_time(:second)))
+
+    record_events(
+      state,
+      Events.boot_events(log, Events.fingerprint(app), vsn, System.os_time(:second))
+    )
+
     {:noreply, state}
   end
 
@@ -131,7 +166,9 @@ defmodule Lookback.Flusher do
 
     for {_at, kind, data} = event <- events do
       insert_event(state, event)
-      if kind != :boot, do: :telemetry.execute([:lookback, :event], %{}, Map.put(data, :kind, kind))
+
+      if kind != :boot,
+        do: :telemetry.execute([:lookback, :event], %{}, Map.put(data, :kind, kind))
     end
   end
 
@@ -144,7 +181,9 @@ defmodule Lookback.Flusher do
   defp ephemeral?(dir) do
     dir = Path.expand(dir)
     under? = &String.starts_with?(dir <> "/", Path.expand(&1) <> "/")
-    under?.(to_string(:code.root_dir())) or under?.(System.tmp_dir!()) or mount_type(dir) in ["tmpfs", "overlay"]
+
+    under?.(to_string(:code.root_dir())) or under?.(System.tmp_dir!()) or
+      mount_type(dir) in ["tmpfs", "overlay"]
   end
 
   defp mount_type(dir) do
@@ -153,7 +192,9 @@ defmodule Lookback.Flusher do
         mounts
         |> String.split("\n", trim: true)
         |> Enum.map(&String.split/1)
-        |> Enum.filter(fn [_dev, point | _] -> String.starts_with?(dir <> "/", String.trim_trailing(point, "/") <> "/") end)
+        |> Enum.filter(fn [_dev, point | _] ->
+          String.starts_with?(dir <> "/", String.trim_trailing(point, "/") <> "/")
+        end)
         |> Enum.max_by(fn [_dev, point | _] -> byte_size(point) end, fn -> nil end)
         |> case do
           [_dev, _point, type | _] -> type
@@ -201,10 +242,11 @@ defmodule Lookback.Flusher do
     {:noreply, state}
   end
 
-  def handle_cast({:register, key, scale, router}, state) do
-    if :ets.member(state.series_table, key) or :ets.member(state.series_table, {:full, elem(key, 0)}),
-      do: {:noreply, state},
-      else: {:noreply, register(state, key, scale, router)}
+  def handle_cast({:register, gid, tuple, scales, router}, state) do
+    if :ets.member(state.series_table, {gid, tuple}) or
+         :ets.member(state.series_table, {:full, gid}),
+       do: {:noreply, state},
+       else: {:noreply, register(state, gid, tuple, scales, router)}
   end
 
   @impl true
@@ -216,16 +258,24 @@ defmodule Lookback.Flusher do
     {:noreply, %{advance(state, t) | pending: {t - 60, half}}}
   end
 
-  def handle_info(:close, %{pending: {minute, half}} = state), do: {:noreply, close(state, minute, half)}
+  def handle_info(:close, %{pending: {minute, half}} = state),
+    do: {:noreply, close(state, minute, half)}
+
   def handle_info(:close, state), do: {:noreply, state}
 
   def handle_info({ref, results}, %{migrations: %Task{ref: ref}} = state) do
     Process.demonitor(ref, [:flush])
 
     for {repo, {:error, error}} <- results,
-        do: Logger.warning("Lookback could not read #{inspect(repo)} migrations: #{inspect(error)}")
+        do:
+          Logger.warning("Lookback could not read #{inspect(repo)} migrations: #{inspect(error)}")
 
-    known = for {_, :migration, %{repo: r, version: v}} <- Lookback.events(0, :infinity, state.config.name), into: MapSet.new(), do: {r, v}
+    known =
+      for {_, :migration, %{repo: r, version: v}} <-
+            Lookback.events(0, :infinity, state.config.name),
+          into: MapSet.new(),
+          do: {r, v}
+
     record_events(state, Migrations.new_events(results, known))
     {:noreply, %{state | migrations: nil}}
   end
@@ -258,7 +308,9 @@ defmodule Lookback.Flusher do
   end
 
   defp advance(state, t) do
-    if state.last_tick && t < state.last_tick, do: warn(state, :clock_step, %{from: state.last_tick, to: t})
+    if state.last_tick && t < state.last_tick,
+      do: warn(state, :clock_step, %{from: state.last_tick, to: t})
+
     %{state | open: t, last_tick: t}
   end
 
@@ -273,28 +325,66 @@ defmodule Lookback.Flusher do
   # Series tagged only by them are exempt from the per-metric cap.
   @known [:route, :method, :status_class]
 
-  defp register(state, {index, tag_tuple} = key, scale, router) do
-    spec = elem(state.specs, index)
-    tags = spec.metric.tags |> Enum.take(tuple_size(tag_tuple)) |> Enum.zip(Tuple.to_list(tag_tuple)) |> Map.new()
+  # Resolves the series of every metric in group `gid` for one tag tuple and
+  # stores their arrays under one key for the handler.
+  defp register(state, gid, tuple, scales, router) do
+    {_event, _tags, _tv, specs} = state.groups[gid]
+
+    {entries, state} =
+      specs
+      |> Enum.zip(scales)
+      |> Enum.map_reduce(state, fn {spec, scale}, state ->
+        {refs, state} = series_refs(state, spec, tuple, scale, router)
+
+        {all, state} =
+          if spec.all?, do: series_refs(state, spec, {}, scale, nil), else: {{nil, :ok}, state}
+
+        {{refs, all}, state}
+      end)
+
+    statuses = Enum.flat_map(entries, fn {{_, a}, {_, b}} -> [a, b] end)
+    entries = entries |> Enum.map(fn {{r, _}, {a, _}} -> {r, a} end) |> List.to_tuple()
+
+    # A key rejected by every metric's cap costs no memory: it shares one "full" entry.
+    key =
+      if Enum.all?(Enum.take_every(statuses, 2), &(&1 == :other)),
+        do: {:full, gid},
+        else: {gid, tuple}
+
+    :ets.insert(state.series_table, {key, entries})
+
+    if :disabled in statuses, do: update_in(state.disabled, &[key | &1]), else: state
+  end
+
+  # The arrays for one metric's series: {refs, :ok | :other | :disabled}.
+  defp series_refs(state, spec, tuple, scale, router) do
+    tags =
+      spec.metric.tags
+      |> Enum.take(tuple_size(tuple))
+      |> Enum.zip(Tuple.to_list(tuple))
+      |> Map.new()
+
     tags = known_route(state, tags, router)
-    canonical = {index, tag_tuple(spec, tags)}
+    key = {spec.index, tag_tuple(spec, tags)}
 
     cond do
-      canonical != key and :ets.member(state.series_table, canonical) ->
-        alias_key(state, key, canonical)
+      Map.has_key?(state.series, key) ->
+        {{state.series[key].refs, :ok}, state}
 
       Enum.count(state.series, fn {_, e} -> e.counted? end) >= state.config.max_series ->
         overflow(state, spec, tags, scale, :global_cap)
 
-      Map.keys(tags) -- @known != [] and metric_count(state, index) >= (spec.cap || state.config.max_series_per_metric) ->
+      Map.keys(tags) -- @known != [] and
+          metric_count(state, spec.index) >= (spec.cap || state.config.max_series_per_metric) ->
         overflow(state, spec, tags, scale, :series_cap)
 
       true ->
-        state |> create(canonical, spec, tags, scale, true) |> alias_key(key, canonical)
+        create(state, key, spec, tags, scale, true)
     end
   end
 
-  defp tag_tuple(spec, tags), do: spec.metric.tags |> Enum.take(map_size(tags)) |> Enum.map(&tags[&1]) |> List.to_tuple()
+  defp tag_tuple(spec, tags),
+    do: spec.metric.tags |> Enum.take(map_size(tags)) |> Enum.map(&tags[&1]) |> List.to_tuple()
 
   defp metric_count(state, index) do
     known = Enum.map(@known, &to_string/1)
@@ -304,44 +394,42 @@ defmodule Lookback.Flusher do
     end)
   end
 
-  defp alias_key(state, key, key), do: state
-
-  defp alias_key(state, key, canonical) do
-    case :ets.lookup(state.series_table, canonical) do
-      [{_, c, a, scale, id}] -> :ets.insert(state.series_table, {key, c, a, scale, id})
-      _ -> :ok
-    end
-
-    state
-  end
-
-  # Folds the metric's new keys into its "other" series from now on.
+  # Folds the metric's new keys into its "other" series.
   defp overflow(state, spec, tags, scale, code) do
     warn(state, code, %{metric: Enum.join(spec.metric.name, ".")})
     other = Map.new(tags, fn {k, _} -> {k, "other"} end)
     key = {spec.index, tag_tuple(spec, other)}
-    state = if Map.has_key?(state.series, key), do: state, else: create(state, key, spec, other, scale, false)
 
-    with [{_, c, a, s, id}] <- :ets.lookup(state.series_table, key) do
-      :ets.insert(state.series_table, {{:full, spec.index}, c, a, s, id})
+    case state.series do
+      %{^key => entry} ->
+        {{entry.refs, :other}, state}
+
+      _ ->
+        with {{refs, _}, state} <- create(state, key, spec, other, scale, false),
+             do: {{refs, :other}, state}
     end
-
-    state
   end
 
   defp create(state, key, spec, tags, scale, counted?) do
     case header(state, spec.metric, tags, System.os_time(:second)) do
       {:ok, header} ->
         {counters, atomics} = Recorder.new_arrays(spec)
-        :ets.insert(state.series_table, {key, counters, atomics, scale, header.id})
         refs = {counters, atomics, scale, header.id}
-        entry = %{spec: spec, header: header, refs: refs, aggs: nil, last: nil, counted?: counted?}
-        put_in(state.series[key], entry)
+
+        entry = %{
+          spec: spec,
+          header: header,
+          refs: refs,
+          aggs: nil,
+          last: nil,
+          counted?: counted?
+        }
+
+        {{refs, :ok}, put_in(state.series[key], entry)}
 
       {:error, _} ->
-        # The handler skips the key until the next minute instead of casting each event.
-        :ets.insert(state.series_table, {key, :disabled})
-        update_in(state.disabled, &[key | &1])
+        # The handler skips this series until the group key is retried next minute.
+        {{nil, :disabled}, state}
     end
   end
 
@@ -383,8 +471,11 @@ defmodule Lookback.Flusher do
 
         case Store.File.create(state.config.dir, header) do
           :ok ->
-            if Enum.any?(Lookback.headers(state.config.name), &(&1.name == header.name and &1.definition_hash not in state.hashes)),
-              do: warn(state, :definition_changed, %{metric: Enum.join(header.name, ".")})
+            if Enum.any?(
+                 Lookback.headers(state.config.name),
+                 &(&1.name == header.name and &1.definition_hash not in state.hashes)
+               ),
+               do: warn(state, :definition_changed, %{metric: Enum.join(header.name, ".")})
 
             :ets.insert(state.meta, {{:series, id}, header})
             {:ok, header}
@@ -406,9 +497,14 @@ defmodule Lookback.Flusher do
     rows = List.flatten(rows)
 
     case Store.File.put(state.config.dir, rows) do
-      :ok when rows != [] -> Warnings.clear(state.meta, :storage_unwritable)
-      :ok -> :ok
-      {:error, reason} -> warn(state, :storage_unwritable, %{path: state.config.dir, reason: reason})
+      :ok when rows != [] ->
+        Warnings.clear(state.meta, :storage_unwritable)
+
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        warn(state, :storage_unwritable, %{path: state.config.dir, reason: reason})
     end
 
     Enum.each(state.disabled, &:ets.delete(state.series_table, &1))
@@ -439,8 +535,14 @@ defmodule Lookback.Flusher do
   defp close_series(state, %{spec: spec, header: header} = entry, minute, half, final?) do
     last = last_value(state, entry)
     bucket = Bucket.take(spec, entry.refs, half, last)
-    if clamped?(bucket, header.histogram), do: warn(state, :value_clamped, %{metric: Enum.join(header.name, ".")})
-    bucket = if spec.kind == :last_value, do: Bucket.sample_last(%{bucket | last: bucket.last || entry.last}), else: bucket
+
+    if clamped?(bucket, header.histogram),
+      do: warn(state, :value_clamped, %{metric: Enum.join(header.name, ".")})
+
+    bucket =
+      if spec.kind == :last_value,
+        do: Bucket.sample_last(%{bucket | last: bucket.last || entry.last}),
+        else: bucket
 
     {rows, aggs} =
       Enum.flat_map_reduce(header.tiers, entry.aggs, fn %{step: step}, aggs ->
@@ -480,7 +582,9 @@ defmodule Lookback.Flusher do
       start = div(minute, step) * step
 
       agg =
-        for {_t, row} <- Store.File.range(state.config.dir, header, fine, start, minute + 60), row, reduce: nil do
+        for {_t, row} <- Store.File.range(state.config.dir, header, fine, start, minute + 60),
+            row,
+            reduce: nil do
           agg -> Bucket.merge(agg, Bucket.from_row(row, spec.kind))
         end
 

@@ -7,14 +7,19 @@ defmodule Lookback.Warnings do
 
   @messages %{
     ephemeral_path: "the storage path is not persistent; set :path to a persistent volume",
-    storage_unwritable: "the storage directory is not writable or the disk is full; recording resumes when it is",
-    series_cap: "a metric reached its series cap; remove the unbounded tag or raise its :max_series",
+    storage_unwritable:
+      "the storage directory is not writable or the disk is full; recording resumes when it is",
+    series_cap:
+      "a metric reached its series cap; remove the unbounded tag or raise its :max_series",
     global_cap: "all metrics together reached :max_series; raise it or reduce tags",
-    unknown_route: "a route tag is not one of the router's routes; tag by route, not by request path",
+    unknown_route:
+      "a route tag is not one of the router's routes; tag by route, not by request path",
     handler_error: "the telemetry handler raised and the event was skipped",
-    clock_step: "the wall clock moved backwards; the repeated minutes overwrite the rows already there",
+    clock_step:
+      "the wall clock moved backwards; the repeated minutes overwrite the rows already there",
     no_os_mon: "host metrics need :os_mon in extra_applications",
-    definition_changed: "a metric's definition changed; its old history is kept under the old definition",
+    definition_changed:
+      "a metric's definition changed; its old history is kept under the old definition",
     value_clamped: "distribution values fell outside :range; widen :range for that metric"
   }
 
@@ -25,7 +30,12 @@ defmodule Lookback.Warnings do
     if new? do
       message = @messages[code]
       Logger.warning("Lookback #{code}: #{message} #{inspect(details)}")
-      :telemetry.execute([:lookback, :warning], %{}, %{code: code, message: message, details: details})
+
+      :telemetry.execute([:lookback, :warning], %{}, %{
+        code: code,
+        message: message,
+        details: details
+      })
     end
 
     new?

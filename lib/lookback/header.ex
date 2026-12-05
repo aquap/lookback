@@ -26,7 +26,8 @@ defmodule Lookback.Header do
 
     {tiers, _} =
       Enum.map_reduce(tiers, @size, fn {step, length}, offset ->
-        {%{step: step, length: length, row_size: row_size, offset: offset}, offset + length * row_size}
+        {%{step: step, length: length, row_size: row_size, offset: offset},
+         offset + length * row_size}
       end)
 
     tiers
@@ -43,14 +44,16 @@ defmodule Lookback.Header do
     {min, gamma, buckets} = h.histogram || {0.0, 0.0, 0}
 
     tiers =
-      for t <- h.tiers, into: <<>>,
-        do: <<t.step::little-32, t.length::little-32, t.row_size::little-16, t.offset::little-64>>
+      for t <- h.tiers,
+          into: <<>>,
+          do:
+            <<t.step::little-32, t.length::little-32, t.row_size::little-16, t.offset::little-64>>
 
     body =
-      <<"LKBK", @version::little-16, @kinds[h.kind]::8, byte_size(identity)::little-16, identity::binary,
-        byte_size(unit)::little-16, unit::binary, min::float-little-64, gamma::float-little-64,
-        buckets::little-16, length(h.tiers)::8, tiers::binary, h.created_at::little-signed-64,
-        h.definition_hash::binary-size(32)>>
+      <<"LKBK", @version::little-16, @kinds[h.kind]::8, byte_size(identity)::little-16,
+        identity::binary, byte_size(unit)::little-16, unit::binary, min::float-little-64,
+        gamma::float-little-64, buckets::little-16, length(h.tiers)::8, tiers::binary,
+        h.created_at::little-signed-64, h.definition_hash::binary-size(32)>>
 
     body = <<body::binary, :erlang.crc32(body)::little-32>>
     <<body::binary, 0::size((@size - byte_size(body)) * 8)>>
@@ -61,9 +64,10 @@ defmodule Lookback.Header do
     with {:ok, kind} <- kind(kind),
          <<n::little-16, identity::binary-size(n), rest::binary>> <- rest,
          <<n::little-16, unit::binary-size(n), rest::binary>> <- rest,
-         <<min::float-little-64, gamma::float-little-64, buckets::little-16, n::8, rest::binary>> <- rest,
-         <<tiers::binary-size(n * 18), created_at::little-signed-64, hash::binary-size(32), crc::little-32,
-           tail::binary>> <- rest,
+         <<min::float-little-64, gamma::float-little-64, buckets::little-16, n::8, rest::binary>> <-
+           rest,
+         <<tiers::binary-size(n * 18), created_at::little-signed-64, hash::binary-size(32),
+           crc::little-32, tail::binary>> <- rest,
          <<body::binary-size(@size - byte_size(tail) - 4), _::binary>> <- bin,
          true <- :erlang.crc32(body) == crc,
          {name, tags} <- :erlang.binary_to_term(identity, [:safe]) do
@@ -75,8 +79,10 @@ defmodule Lookback.Header do
          kind: kind,
          unit: unit,
          histogram: if(buckets > 0, do: {min, gamma, buckets}),
-         tiers: for(<<s::little-32, l::little-32, r::little-16, o::little-64 <- tiers>>,
-           do: %{step: s, length: l, row_size: r, offset: o}),
+         tiers:
+           for(<<s::little-32, l::little-32, r::little-16, o::little-64 <- tiers>>,
+             do: %{step: s, length: l, row_size: r, offset: o}
+           ),
          created_at: created_at,
          definition_hash: hash
        }}

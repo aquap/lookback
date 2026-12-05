@@ -5,7 +5,10 @@ defmodule TestApp.Endpoint do
 
   socket "/live", Phoenix.LiveView.Socket, websocket: [connect_info: [session: @session]]
 
-  plug Plug.Parsers, parsers: [:urlencoded, :multipart, :json], json_decoder: Phoenix.json_library()
+  plug Plug.Parsers,
+    parsers: [:urlencoded, :multipart, :json],
+    json_decoder: Phoenix.json_library()
+
   plug Plug.Session, @session
   plug TestApp.Router
 end
