@@ -95,7 +95,7 @@ defmodule Lookback.Flusher do
       otp_app: otp_app,
       dir: Path.join(root, app_dir),
       metrics:
-        Keyword.get_lazy(opts, :metrics, &Lookback.Metrics.default/0) ++
+        Keyword.get_lazy(opts, :metrics, fn -> Lookback.Metrics.default(otp_app) end) ++
           if(opts[:host_metrics], do: Lookback.Host.metrics(), else: []),
       tiers: Keyword.get(opts, :tiers, @tiers),
       max_series: Keyword.get(opts, :max_series, 300),

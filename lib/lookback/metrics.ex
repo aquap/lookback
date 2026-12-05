@@ -52,20 +52,31 @@ defmodule Lookback.Metrics do
   end
 
   @doc """
-  `phoenix/0`, `repo/1` for every repo listed under `:ecto_repos` by a loaded
-  application, and `vm/0`.
+  `phoenix/0`, `repo/1` for each repo in the app's `:ecto_repos`, and `vm/0`.
+  The app is the running Lookback's `:otp_app`.
   """
-  def default do
-    repos =
-      for {app, _, _} <- Application.loaded_applications(),
-          repo <- Application.get_env(app, :ecto_repos, []),
-          do: repo
+  def default, do: default(otp_app())
 
+  @doc false
+  def default(otp_app) do
+    repos = if otp_app, do: Application.get_env(otp_app, :ecto_repos, []), else: []
     phoenix() ++ Enum.flat_map(repos, &repo/1) ++ vm()
   end
 
-  @doc false
-  def metrics, do: default()
+  @doc "The list the running Lookback records, so LiveDashboard and Lookback share it."
+  def metrics do
+    case Lookback.config() do
+      %{metrics: metrics} -> metrics
+      nil -> default(nil)
+    end
+  end
+
+  defp otp_app do
+    case Lookback.config() do
+      %{otp_app: app} -> app
+      nil -> nil
+    end
+  end
 
   @doc "`tag_values` for the status-class counter: `\"2xx\"` and so on, or `\"unknown\"`."
   def status_class(%{conn: %{status: status}} = metadata) when is_integer(status),
