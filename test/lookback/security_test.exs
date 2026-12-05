@@ -197,11 +197,12 @@ defmodule Lookback.SecurityTest do
       assert handler_keys() - before == 1
     end
 
-    test "a term that is not an atom, number or binary is recorded as invalid", %{tmp_dir: dir} do
+    test "a term that is not an atom, number or binary, or is a huge integer, is recorded as invalid",
+         %{tmp_dir: dir} do
       start(dir, [counter("test.op.count", tags: [:t])])
       pid = flusher()
       before = handler_keys()
-      for t <- [{:error, :timeout}, %{a: 1}, self(), [1, 2]], do: event(%{t: t})
+      for t <- [{:error, :timeout}, %{a: 1}, self(), [1, 2], 10 ** 5_000], do: event(%{t: t})
 
       assert flusher() == pid
       assert [%{tags: %{"t" => "invalid"}}] = Lookback.headers()

@@ -223,15 +223,16 @@ defmodule Lookback.Recorder do
   The tag tuple a series is registered under. Values arrive from telemetry
   metadata, which can carry request data, so each becomes something safe to
   store and to show: binaries are cut to #{@max_tag} bytes of valid UTF-8, terms that
-  are not atoms, numbers or binaries become "invalid", and a route outside the
-  router's routes becomes "unmatched". Distinct raw values that clean to the
+  are not atoms, floats, 64-bit integers or binaries become "invalid", and a
+  route outside the router's routes becomes "unmatched". Distinct raw values that clean to the
   same tuple share one key.
   """
   def normalise(spec, tuple, router) do
     tuple |> Tuple.to_list() |> Enum.map(&clean/1) |> List.to_tuple() |> known_route(spec, router)
   end
 
-  defp clean(v) when is_atom(v) or is_number(v), do: v
+  defp clean(v) when is_atom(v) or is_float(v), do: v
+  defp clean(v) when is_integer(v) and abs(v) < 0x10000000000000000, do: v
 
   defp clean(v) when is_binary(v) do
     if byte_size(v) <= @max_tag and String.valid?(v),
