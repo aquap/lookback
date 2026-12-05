@@ -6,7 +6,9 @@ defmodule Lookback.Flusher do
 
   use GenServer
 
-  alias Lookback.{Bucket, Events, Recorder, Series, Store, Warnings}
+  require Logger
+
+  alias Lookback.{Bucket, Events, Migrations, Recorder, Series, Store, Warnings}
 
   @tiers [{60, 2_880}, {600, 4_320}, {3_600, 9_600}]
   @grace 2_000
@@ -58,7 +60,10 @@ defmodule Lookback.Flusher do
       pending: nil,
       last_tick: nil,
       # Series whose file could not be created; retried each minute.
-      disabled: []
+      disabled: [],
+      # The schema_migrations read in flight, and when the last one started.
+      migrations: nil,
+      migrations_at: nil
     }
 
     if opts[:ticker] != false, do: schedule_boundary()
@@ -77,7 +82,8 @@ defmodule Lookback.Flusher do
       metrics: Keyword.get_lazy(opts, :metrics, &Lookback.Metrics.default/0),
       tiers: Keyword.get(opts, :tiers, @tiers),
       max_series: Keyword.get(opts, :max_series, 300),
-      max_series_per_metric: Keyword.get(opts, :max_series_per_metric, 50)
+      max_series_per_metric: Keyword.get(opts, :max_series_per_metric, 50),
+      repos: if(Keyword.get(opts, :migrations, true), do: Migrations.repos(otp_app), else: [])
     }
   end
 
@@ -208,6 +214,26 @@ defmodule Lookback.Flusher do
 
   def handle_info(:close, %{pending: {minute, half}} = state), do: {:noreply, close(state, minute, half)}
   def handle_info(:close, state), do: {:noreply, state}
+
+  def handle_info({ref, results}, %{migrations: %Task{ref: ref}} = state) do
+    Process.demonitor(ref, [:flush])
+
+    for {repo, {:error, error}} <- results,
+        do: Logger.warning("Lookback could not read #{inspect(repo)} migrations: #{inspect(error)}")
+
+    known = for {_, :migration, %{repo: r, version: v}} <- Lookback.events(0, :infinity, state.config.name), into: MapSet.new(), do: {r, v}
+    record_events(state, Migrations.new_events(results, known))
+    {:noreply, %{state | migrations: nil}}
+  end
+
+  def handle_info({:migrations_timeout, ref}, %{migrations: %Task{ref: ref} = task} = state) do
+    Task.shutdown(task, :brutal_kill)
+    Logger.warning("Lookback gave up reading schema_migrations after 10 s")
+    {:noreply, %{state | migrations: nil}}
+  end
+
+  def handle_info({:migrations_timeout, _ref}, state), do: {:noreply, state}
+  def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
 
   def handle_info({:handler_error, kind, reason}, state) do
     warn(state, :handler_error, %{error: Exception.format_banner(kind, reason)})
@@ -382,8 +408,25 @@ defmodule Lookback.Flusher do
     end
 
     Enum.each(state.disabled, &:ets.delete(state.series_table, &1))
-    %{state | series: Map.new(series), pending: nil, disabled: []}
+    check_migrations(%{state | series: Map.new(series), pending: nil, disabled: []}, minute)
   end
+
+  # Hourly, and as soon as a repo is running, read schema_migrations in a task
+  # so a slow database never holds up the ticker.
+  defp check_migrations(%{migrations: nil, migrations_at: at} = state, minute)
+       when state.config.repos != [] and (at == nil or minute - at >= 3_600) do
+    case Migrations.running(state.config.repos) do
+      [] ->
+        state
+
+      repos ->
+        task = Task.async(fn -> Migrations.read(repos) end)
+        Process.send_after(self(), {:migrations_timeout, task.ref}, 10_000)
+        %{state | migrations: task, migrations_at: minute}
+    end
+  end
+
+  defp check_migrations(state, _minute), do: state
 
   defp close_series(state, %{aggs: nil} = entry, minute, half, final?) do
     close_series(state, %{entry | aggs: rebuild(state, entry, minute)}, minute, half, final?)
