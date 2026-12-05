@@ -87,6 +87,54 @@ defmodule Lookback.BrowserTest do
     for t <- tags, do: assert(result["text"] =~ t)
   end
 
+  test "table rows highlight and isolate lines, markers explain and centre, double-click steps back",
+       %{tmp_dir: dir} do
+    now = System.os_time(:second)
+    deploy = now - 3 * @day
+    stop_supervised!(TestApp.Telemetry)
+    File.mkdir_p!(Path.join(dir, "lookback"))
+    {:ok, [], 0} = Lookback.Events.open(Path.join(dir, "lookback"))
+    Lookback.Events.append(Path.join(dir, "lookback"), [{deploy, :deploy, %{vsn: "1.2.0"}}])
+
+    start_supervised!(
+      {TestApp.Telemetry, otp_app: :lookback, path: dir, ticker: false, store: :file}
+    )
+
+    metric =
+      Enum.find(
+        Lookback.Metrics.default(),
+        &(&1.name == [:phoenix, :router_dispatch, :stop, :duration])
+      )
+
+    for {route, p} <- [{"/a", 40.0}, {"/b", 20.0}] do
+      History.write(Lookback, metric, %{route: route}, 600, (now - 8 * @day)..now, fn _ ->
+        %{count: 600, sum: 6_000.0, min: 1.0, max: 90.0, p50: 10.0, p90: 15.0, p99: p, p999: 80.0}
+      end)
+    end
+
+    url = "http://localhost:4123/dashboard/lookback?nav=phoenix&range=7d"
+    script = Path.expand("browser/interact.js", __DIR__)
+    {out, 0} = System.cmd("node", [script, url, to_string(deploy)])
+    result = Jason.decode!(out)
+
+    assert result["errors"] == []
+    faded = fn s -> String.length(s["stroke"]) == 9 and String.ends_with?(s["stroke"], "33") end
+    assert [b] = Enum.filter(result["hovered"], &(&1["label"] == "/b"))
+    refute faded.(b)
+    assert Enum.any?(result["hovered"], &(&1["label"] == "/a" and faded.(&1)))
+
+    assert Enum.all?(result["isolated"], &(&1["show"] == String.starts_with?(&1["label"], "/b")))
+    assert Enum.find(result["restored"], &(&1["label"] == "/a"))["show"]
+
+    assert ["min", "p50", "p90", "p99", "p999", "mean", "max"] ==
+             Enum.map(result["measure"], &hd/1)
+
+    assert result["tip"] =~ "release 1.2.0"
+    [from, to] = result["centred"]
+    assert abs((from + to) / 2 - deploy) < 0.1 * (to - from)
+    assert result["back"] == result["before"]
+  end
+
   defp chart(query) do
     script = Path.expand("browser/chart.js", __DIR__)
     url = "http://localhost:4123/dashboard/lookback?nav=phoenix&" <> query

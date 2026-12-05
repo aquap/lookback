@@ -12,7 +12,7 @@ defmodule Lookback.Chart do
     sum: [:sum],
     last_value: [:last, :min, :max],
     summary: [:mean, :min, :max],
-    distribution: [:p50, :p90, :p99, :p999]
+    distribution: [:min, :p50, :p90, :p99, :p999, :mean, :max]
   }
 
   def columns(kind), do: @columns[kind]
@@ -96,7 +96,10 @@ defmodule Lookback.Chart do
 
   defp value(_kind, _col, nil), do: nil
   defp value(:counter, :rate, %{count: c, coverage: cov}) when cov > 0, do: c / (cov * 60)
-  defp value(:summary, :mean, %{count: c, sum: s}) when c > 0, do: s / c
+
+  defp value(kind, :mean, %{count: c, sum: s}) when kind in [:summary, :distribution] and c > 0,
+    do: s / c
+
   defp value(_kind, col, _row) when col in [:rate, :mean], do: nil
   defp value(_kind, col, row), do: Map.get(row, col)
 

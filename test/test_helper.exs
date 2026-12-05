@@ -13,4 +13,6 @@ Application.put_env(:phoenix, :json_library, Jason)
 Logger.configure(level: :warning)
 # Started only by the tests that need it.
 Application.stop(:os_mon)
-ExUnit.start(exclude: [:perf, :browser])
+# A page load builds several payloads; on a busy CI runner that can take
+# longer than the default 100 ms wait for a push.
+ExUnit.start(exclude: [:perf, :browser], assert_receive_timeout: 1_000)
