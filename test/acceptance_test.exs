@@ -72,7 +72,9 @@ defmodule Lookback.AcceptanceTest do
 
   test "a range view redraws when a minute closes; a zoomed view does not" do
     path = "/dashboard/lookback?nav=phoenix&range=1h"
-    minute = div(System.os_time(:second), 60) * 60
+    # Two minutes back: a row stamped with the current second would fall
+    # outside a window that ends now.
+    minute = div(System.os_time(:second), 60) * 60 - 120
     # Opens `minute`; the first request registers the series, the second is recorded.
     Lookback.Flusher.tick(Lookback, at: minute)
     get(build_conn(), path)

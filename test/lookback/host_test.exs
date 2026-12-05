@@ -31,7 +31,7 @@ defmodule Lookback.HostTest do
 
     assert Process.whereis(Lookback.Poller)
 
-    t0 = div(System.os_time(:second), 60) * 60
+    t0 = div(System.os_time(:second), 60) * 60 - 120
     Host.measure()
     Flusher.tick(Lookback, at: t0)
     Host.measure()

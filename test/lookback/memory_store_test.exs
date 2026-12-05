@@ -13,7 +13,9 @@ defmodule Lookback.MemoryStoreTest do
        otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: [metric]}
     )
 
-    minute = div(System.os_time(:second), 60) * 60
+    # Two minutes back: a row stamped with the current second would fall
+    # outside a window that ends now.
+    minute = div(System.os_time(:second), 60) * 60 - 120
     Lookback.Flusher.tick(Lookback, at: minute)
     :telemetry.execute([:test, :op], %{duration: 1})
     :sys.get_state(Lookback.Flusher.name(Lookback))
