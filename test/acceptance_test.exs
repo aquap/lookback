@@ -65,6 +65,7 @@ defmodule Lookback.AcceptanceTest do
                       "lookback:data",
                       %{id: @chart, tier: 600, start: ^from, step: 600} = day
 
+    day = p50(view, day)
     assert %{cols: %{p50: p50}} = Enum.find(day.series, &(&1.label == "all"))
     assert length(p50) == 144
   end
@@ -88,6 +89,7 @@ defmodule Lookback.AcceptanceTest do
     Lookback.Flusher.tick(Lookback, at: next)
     send(view.pid, :refresh)
     assert_push_event view, "lookback:data", %{id: @chart} = live
+    live = p50(view, live)
     assert Enum.any?(live.series, &Enum.any?(&1.cols.p50, fn v -> v != nil end))
 
     render_hook(view, "lookback:zoom", %{"from" => next - 600, "to" => next})
@@ -119,7 +121,8 @@ defmodule Lookback.AcceptanceTest do
     {:ok, view, _html} =
       live(build_conn(), "/dashboard/lookback?nav=phoenix&range=24h&compare=week")
 
-    assert_push_event view, "lookback:data", %{id: @chart, tier: 600, compare: compare} = p
+    assert_push_event view, "lookback:data", %{id: @chart, tier: 600} = p
+    %{compare: compare} = p = p50(view, p)
 
     %{cols: %{p50: current}} = Enum.find(p.series, &(&1.label == "all"))
     %{cols: %{p50: last_week}} = Enum.find(compare.series, &(&1.label == "all"))
@@ -139,7 +142,7 @@ defmodule Lookback.AcceptanceTest do
 
     for n <- 1..12 do
       History.write(Lookback, metric, %{route: "/r#{n}"}, 600, (now - 7 * @day)..now, fn _ ->
-        %{count: 600, sum: 0.0, min: 1.0, max: 9.0, p50: n * 1.0, p90: 5.0, p99: 8.0, p999: 9.0}
+        %{count: 600, sum: 0.0, min: 1.0, max: 99.0, p50: 1.0, p90: 5.0, p99: n * 1.0, p999: 99.0}
       end)
     end
 
@@ -193,4 +196,14 @@ defmodule Lookback.AcceptanceTest do
     assert_push_event view, "lookback:data", %{id: @chart} = centred
     refute Map.has_key?(centred, :compare)
   end
+
+  # Switches a chart with several series to p50 and returns the redrawn payload;
+  # a chart with one series already carries every column.
+  defp p50(view, %{series: [_, _ | _]}) do
+    render_hook(view, "lookback:measure", %{"chart" => @chart, "measure" => "p50"})
+    assert_push_event view, "lookback:data", %{id: @chart, columns: [:p50]} = payload
+    payload
+  end
+
+  defp p50(_view, payload), do: payload
 end

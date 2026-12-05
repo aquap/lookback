@@ -47,11 +47,9 @@ defmodule Lookback.RecordingTest do
     assert ["all" | _] = labels = Enum.map(latency.series, & &1.label)
     assert "/users/:id" in labels
 
-    p50 =
-      Enum.find(latency.series, &(&1.label == "/users/:id")).cols.p50 |> Enum.reject(&is_nil/1)
-
-    assert length(p50) == 10
-    assert Enum.all?(p50, &(abs(&1 - 30) / 30 <= 0.05))
+    # p99 by default, which ten requests a minute are too few for.
+    assert %{cols: %{p99: _}, sparse: true} =
+             Enum.find(latency.series, &(&1.label == "/users/:id"))
 
     assert_push_event view, "lookback:data", %{id: "phoenix-router_dispatch-stop-count"} = count
     rates = Map.new(count.series, fn s -> {s.label, Enum.reject(s.cols.rate, &is_nil/1)} end)
@@ -59,6 +57,21 @@ defmodule Lookback.RecordingTest do
     # registers it, so its first minute has a count of 0.
     assert rates["2xx"] == [0.0 | List.duplicate(0.0667, 10)]
     assert rates["5xx"] == [0.0 | List.duplicate(0.0167, 9)]
+
+    render_hook(view, "lookback:measure", %{
+      "chart" => "phoenix-router_dispatch-stop-duration",
+      "measure" => "p50"
+    })
+
+    assert_push_event view,
+                      "lookback:data",
+                      %{id: "phoenix-router_dispatch-stop-duration", columns: [:p50]} = latency
+
+    p50 =
+      Enum.find(latency.series, &(&1.label == "/users/:id")).cols.p50 |> Enum.reject(&is_nil/1)
+
+    assert length(p50) == 10
+    assert Enum.all?(p50, &(abs(&1 - 30) / 30 <= 0.05))
   end
 
   test "LiveDashboard's Metrics page opens with the last hour" do

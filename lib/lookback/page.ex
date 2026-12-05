@@ -70,6 +70,7 @@ defmodule Lookback.Page do
        groups: groups,
        uplot_css: @uplot_css,
        selected: %{},
+       measures: %{},
        markers: Enum.map(@marker_kinds, &elem(&1, 0))
      )}
   end
@@ -152,6 +153,12 @@ defmodule Lookback.Page do
     {:noreply, push_charts(socket, from, to, System.os_time(:second))}
   end
 
+  def handle_event("lookback:measure", %{"chart" => id, "measure" => measure}, socket) do
+    socket = update(socket, :measures, &Map.put(&1, id, measure))
+    {from, to} = socket.assigns.window
+    {:noreply, push_charts(socket, from, to, System.os_time(:second))}
+  end
+
   def handle_event("lookback:markers", %{"kind" => kind}, socket) do
     markers = socket.assigns.markers
 
@@ -177,7 +184,9 @@ defmodule Lookback.Page do
 
         series ->
           id = chart_id(metric)
-          {payload, ranked, _chosen} = choose(payload(socket, series, from, to, now), socket, id)
+
+          {payload, ranked} =
+            payload(socket, series, from, to, now) |> measure(socket, id) |> choose(socket, id)
 
           push_event(
             socket,
@@ -219,8 +228,39 @@ defmodule Lookback.Page do
       |> Map.update!(:series, keep)
       |> then(fn p -> if p[:compare], do: update_in(p.compare.series, keep), else: p end)
 
-    {payload, ranked, chosen}
+    {payload, ranked}
   end
+
+  # With several series, one measure for all of them, so their lines compare.
+  # Measures no series has a value for in the window are marked unavailable;
+  # a series with values in other measures but none in the chosen one has too
+  # few samples for it.
+  @default_measure %{distribution: "p99", summary: "mean", last_value: "last"}
+
+  defp measure(%{series: [_, _ | _], columns: [_, _ | _] = columns} = payload, socket, id) do
+    names = Enum.map(columns, &Atom.to_string/1)
+    chosen = Map.get(socket.assigns.measures, id, @default_measure[payload.kind])
+    col = Enum.find(columns, hd(columns), &(Atom.to_string(&1) == chosen))
+    has? = fn s, c -> Enum.any?(s.cols[c], &(&1 != nil)) end
+
+    keep = fn series ->
+      for s <- series do
+        sparse = not has?.(s, col) and Enum.any?(columns, &has?.(s, &1))
+        %{s | cols: Map.take(s.cols, [col])} |> Map.put(:sparse, sparse)
+      end
+    end
+
+    measures =
+      for {c, name} <- Enum.zip(columns, names),
+          do: %{name: name, available: Enum.any?(payload.series, &has?.(&1, c))}
+
+    payload
+    |> Map.merge(%{columns: [col], measures: measures})
+    |> Map.update!(:series, keep)
+    |> then(fn p -> if p[:compare], do: update_in(p.compare.series, keep), else: p end)
+  end
+
+  defp measure(payload, _socket, _id), do: payload
 
   defp mean(values) do
     case Enum.reject(values, &is_nil/1) do
@@ -333,7 +373,9 @@ defmodule Lookback.Page do
         type="button"
         phx-click="lookback:markers"
         phx-value-kind={kind}
-        class={if kind in @markers, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
+        class={
+          if kind in @markers, do: "btn btn-primary btn-sm mr-1", else: "btn btn-link btn-sm mr-1"
+        }
       >{label}</button>
     </div>
     <.card :for={metric <- (@group && elem(@group, 1)) || []} title={Enum.join(metric.name, ".")}>
