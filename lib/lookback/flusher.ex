@@ -6,9 +6,7 @@ defmodule Lookback.Flusher do
 
   use GenServer
 
-  require Logger
-
-  alias Lookback.{Bucket, Recorder, Series, Store}
+  alias Lookback.{Bucket, Recorder, Series, Store, Warnings}
 
   @tiers [{60, 2_880}, {600, 4_320}, {3_600, 9_600}]
   @grace 2_000
@@ -52,7 +50,10 @@ defmodule Lookback.Flusher do
       # Start of the minute currently being recorded, and a closed half still
       # waiting for its grace period.
       open: div(System.os_time(:second), 60) * 60,
-      pending: nil
+      pending: nil,
+      last_tick: nil,
+      # Series whose file could not be created; retried each minute.
+      disabled: []
     }
 
     if opts[:ticker] != false, do: schedule_boundary()
@@ -87,23 +88,72 @@ defmodule Lookback.Flusher do
 
   @impl true
   def handle_continue(:open, state) do
-    for {:ok, header} <- Store.File.headers(state.config.dir) do
+    dir = state.config.dir
+
+    case File.mkdir_p(dir) do
+      :ok -> File.chmod(dir, 0o700)
+      {:error, reason} -> warn(state, :storage_unwritable, %{path: dir, reason: reason})
+    end
+
+    if ephemeral?(dir), do: warn(state, :ephemeral_path, %{path: dir})
+
+    for {:ok, header} <- Store.File.headers(dir) do
       :ets.insert(state.meta, {{:series, header.id}, header})
     end
 
     {:noreply, state}
   end
 
+  # Under the release, under the system temporary directory, or on a tmpfs or
+  # overlay mount (a container's writable layer).
+  defp ephemeral?(dir) do
+    dir = Path.expand(dir)
+    under? = &String.starts_with?(dir <> "/", Path.expand(&1) <> "/")
+    under?.(to_string(:code.root_dir())) or under?.(System.tmp_dir!()) or mount_type(dir) in ["tmpfs", "overlay"]
+  end
+
+  defp mount_type(dir) do
+    case File.read("/proc/mounts") do
+      {:ok, mounts} ->
+        mounts
+        |> String.split("\n", trim: true)
+        |> Enum.map(&String.split/1)
+        |> Enum.filter(fn [_dev, point | _] -> String.starts_with?(dir <> "/", String.trim_trailing(point, "/") <> "/") end)
+        |> Enum.max_by(fn [_dev, point | _] -> byte_size(point) end, fn -> nil end)
+        |> case do
+          [_dev, _point, type | _] -> type
+          nil -> nil
+        end
+
+      {:error, _} ->
+        nil
+    end
+  end
+
+  defp warn(state, code, details), do: Warnings.raise(state.meta, code, details)
+
   @impl true
   def handle_call({:tick, t}, _from, state) do
     half = flip(state)
-    {:reply, :ok, close(%{state | open: t}, t - 60, half)}
+    {:reply, :ok, state |> advance(t) |> close(t - 60, half)}
   end
 
   def handle_call({:put, rows}, _from, state) do
     now = System.os_time(:second)
-    rows = for {metric, tags, step, t, row} <- rows, do: {header(state, metric, tags, now), step, t, row}
-    {:reply, Store.File.put(state.config.dir, rows), state}
+
+    reply =
+      Enum.reduce_while(rows, [], fn {metric, tags, step, t, row}, acc ->
+        case header(state, metric, tags, now) do
+          {:ok, header} -> {:cont, [{header, step, t, row} | acc]}
+          error -> {:halt, error}
+        end
+      end)
+      |> case do
+        {:error, _} = error -> error
+        rows -> Store.File.put(state.config.dir, rows)
+      end
+
+    {:reply, reply, state}
   end
 
   @impl true
@@ -117,14 +167,14 @@ defmodule Lookback.Flusher do
     half = flip(state)
     Process.send_after(self(), :close, @grace)
     schedule_boundary()
-    {:noreply, %{state | open: t, pending: {t - 60, half}}}
+    {:noreply, %{advance(state, t) | pending: {t - 60, half}}}
   end
 
   def handle_info(:close, %{pending: {minute, half}} = state), do: {:noreply, close(state, minute, half)}
   def handle_info(:close, state), do: {:noreply, state}
 
   def handle_info({:handler_error, kind, reason}, state) do
-    Logger.warning("Lookback handler error: " <> Exception.format_banner(kind, reason))
+    warn(state, :handler_error, %{error: Exception.format_banner(kind, reason)})
     {:noreply, state}
   end
 
@@ -141,6 +191,11 @@ defmodule Lookback.Flusher do
     Process.send_after(self(), :boundary, 60_000 - rem(ms, 60_000))
   end
 
+  defp advance(state, t) do
+    if state.last_tick && t < state.last_tick, do: warn(state, :clock_step, %{from: state.last_tick, to: t})
+    %{state | open: t, last_tick: t}
+  end
+
   # Flips the parity flag and returns the half that just closed.
   defp flip(%{parity: parity}) do
     old = :atomics.get(parity, 1)
@@ -151,11 +206,18 @@ defmodule Lookback.Flusher do
   defp register(state, {index, tag_tuple} = key, scale) do
     spec = elem(state.specs, index)
     tags = spec.metric.tags |> Enum.take(tuple_size(tag_tuple)) |> Enum.zip(Tuple.to_list(tag_tuple)) |> Map.new()
-    header = header(state, spec.metric, tags, System.os_time(:second))
-    {counters, atomics} = Recorder.new_arrays(spec)
-    :ets.insert(state.series_table, {key, counters, atomics, scale, header.id})
-    entry = %{spec: spec, header: header, refs: {counters, atomics, scale, header.id}, aggs: nil, last: nil}
-    put_in(state.series[key], entry)
+    case header(state, spec.metric, tags, System.os_time(:second)) do
+      {:ok, header} ->
+        {counters, atomics} = Recorder.new_arrays(spec)
+        :ets.insert(state.series_table, {key, counters, atomics, scale, header.id})
+        entry = %{spec: spec, header: header, refs: {counters, atomics, scale, header.id}, aggs: nil, last: nil}
+        put_in(state.series[key], entry)
+
+      {:error, _} ->
+        # The handler skips the key until the next minute instead of casting each event.
+        :ets.insert(state.series_table, {key, :disabled})
+        update_in(state.disabled, &[key | &1])
+    end
   end
 
   defp header(state, metric, tags, now) do
@@ -163,13 +225,20 @@ defmodule Lookback.Flusher do
 
     case :ets.lookup(state.meta, {:series, id}) do
       [{_, header}] ->
-        header
+        {:ok, header}
 
       [] ->
         header = Series.header(metric, tags, state.config.tiers, now)
-        :ok = Store.File.create(state.config.dir, header)
-        :ets.insert(state.meta, {{:series, id}, header})
-        header
+
+        case Store.File.create(state.config.dir, header) do
+          :ok ->
+            :ets.insert(state.meta, {{:series, id}, header})
+            {:ok, header}
+
+          {:error, reason} = error ->
+            warn(state, :storage_unwritable, %{path: state.config.dir, reason: reason})
+            error
+        end
     end
   end
 
@@ -183,11 +252,13 @@ defmodule Lookback.Flusher do
     rows = List.flatten(rows)
 
     case Store.File.put(state.config.dir, rows) do
+      :ok when rows != [] -> Warnings.clear(state.meta, :storage_unwritable)
       :ok -> :ok
-      {:error, reason} -> Logger.warning("Lookback could not write: #{inspect(reason)}")
+      {:error, reason} -> warn(state, :storage_unwritable, %{path: state.config.dir, reason: reason})
     end
 
-    %{state | series: Map.new(series), pending: nil}
+    Enum.each(state.disabled, &:ets.delete(state.series_table, &1))
+    %{state | series: Map.new(series), pending: nil, disabled: []}
   end
 
   defp close_series(state, %{aggs: nil} = entry, minute, half, final?) do
@@ -197,6 +268,7 @@ defmodule Lookback.Flusher do
   defp close_series(state, %{spec: spec, header: header} = entry, minute, half, final?) do
     last = last_value(state, entry)
     bucket = Bucket.take(spec, entry.refs, half, last)
+    if clamped?(bucket, header.histogram), do: warn(state, :value_clamped, %{metric: Enum.join(header.name, ".")})
     bucket = if spec.kind == :last_value, do: Bucket.sample_last(%{bucket | last: bucket.last || entry.last}), else: bucket
 
     {rows, aggs} =
@@ -221,6 +293,11 @@ defmodule Lookback.Flusher do
 
     {rows, %{entry | aggs: aggs, last: bucket.last}}
   end
+
+  defp clamped?(%{min: min, max: max}, {low, gamma, buckets}) when min != nil,
+    do: min < low or max > low * gamma ** (buckets - 1)
+
+  defp clamped?(_bucket, _histogram), do: false
 
   # After a restart or crash, the open buckets of every tier are rebuilt from
   # the 1-minute rows already on disk, including a partial row for `minute`

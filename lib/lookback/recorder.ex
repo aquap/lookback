@@ -138,6 +138,9 @@ defmodule Lookback.Recorder do
 
       [] ->
         GenServer.cast(flusher, {:register, key, scale(v)})
+
+      [{_, :disabled}] ->
+        :ok
     end
   end
 

@@ -57,7 +57,7 @@ defmodule Lookback.Page do
   def handle_params(params, _uri, socket) do
     range = if List.keymember?(@ranges, params["range"], 0), do: params["range"], else: @default_range
     group = List.keyfind(socket.assigns.groups, params["nav"], 0) || List.first(socket.assigns.groups)
-    socket = assign(socket, range: range, group: group)
+    socket = assign(socket, range: range, group: group, warnings: Lookback.warnings(socket.assigns.lookback))
     if connected?(socket), do: send(self(), :load)
     {:noreply, socket}
   end
@@ -118,6 +118,9 @@ defmodule Lookback.Page do
     <style nonce={@csp_nonces.style}>{@uplot_css}</style>
     {hook_script()}
     <p :if={@config == nil}>Lookback is not running.</p>
+    <.card :if={@warnings != []} title="Lookback warnings">
+      <p :for={w <- @warnings}><code>{w.code}</code> {w.message} (since {DateTime.from_unix!(w.since)})</p>
+    </.card>
     <.live_nav_bar :if={@groups != []} id="lookback-nav" page={@page} extra_params={["range"]}>
       <:item :for={{name, metrics} <- @groups} name={name}>
         <div class="lookback-ranges">
