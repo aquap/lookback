@@ -8,6 +8,8 @@ defmodule Lookback do
 
   use Supervisor
 
+  require Logger
+
   @doc false
   def child_spec(opts) do
     %{
@@ -25,18 +27,25 @@ defmodule Lookback do
 
   @impl true
   def init(opts) do
-    opts =
-      opts
-      |> Keyword.put_new(:name, __MODULE__)
-      |> Keyword.put_new_lazy(:otp_app, fn ->
-        case :application.get_application() do
-          {:ok, app} -> app
-          :undefined -> raise ArgumentError, "Lookback could not infer :otp_app; pass it as an option"
-        end
-      end)
+    opts = Keyword.put_new(opts, :name, __MODULE__)
 
-    Supervisor.init([{Lookback.Flusher, opts}], strategy: :one_for_one)
+    case Keyword.get_lazy(opts, :otp_app, fn -> :application.get_application() |> elem_or_nil() end) do
+      nil ->
+        # A configuration error must not stop the host from booting.
+        Logger.warning("Lookback is not running: it could not infer :otp_app; pass it as an option")
+        :ignore
+
+      otp_app ->
+        os_mon? = List.keymember?(Application.started_applications(), :os_mon, 0)
+        host? = Keyword.get(opts, :host_metrics, true)
+        opts = Keyword.merge(opts, otp_app: otp_app, host_metrics: host? and os_mon?, no_os_mon: host? and not os_mon?)
+        poller = if opts[:host_metrics], do: [Lookback.Host.poller(opts[:name])], else: []
+        Supervisor.init([{Lookback.Flusher, opts} | poller], strategy: :one_for_one)
+    end
   end
+
+  defp elem_or_nil({:ok, app}), do: app
+  defp elem_or_nil(:undefined), do: nil
 
   @doc """
   History for LiveDashboard's Metrics page: the last 60 minutes of `metric`

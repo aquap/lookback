@@ -15,7 +15,7 @@ defmodule Lookback.MigrationsTest do
   setup %{tmp_dir: dir} do
     Application.put_env(:lookback, :ecto_repos, [Repo])
     on_exit(fn -> Application.delete_env(:lookback, :ecto_repos) end)
-    start_supervised!({Lookback, otp_app: :lookback, path: dir, ticker: false, metrics: []})
+    start_supervised!({Lookback, otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: []})
     :ok
   end
 

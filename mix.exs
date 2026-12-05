@@ -13,7 +13,8 @@ defmodule Lookback.MixProject do
   end
 
   def application do
-    [extra_applications: [:logger, :crypto]]
+    # :os_mon is a host choice; tests load it to cover host metrics.
+    [extra_applications: [:logger, :crypto] ++ if(Mix.env() == :test, do: [:os_mon], else: [])]
   end
 
   defp elixirc_paths(:test), do: ["lib", "test/support"]

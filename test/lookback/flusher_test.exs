@@ -16,7 +16,7 @@ defmodule Lookback.FlusherTest do
   ]
 
   setup %{tmp_dir: dir} do
-    start_supervised!({Lookback, otp_app: :lookback, path: dir, ticker: false, metrics: @metrics})
+    start_supervised!({Lookback, otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: @metrics})
     %{dir: Path.join(dir, "lookback")}
   end
 
@@ -117,7 +117,7 @@ defmodule Lookback.FlusherTest do
     summary = Enum.find(Store.headers(dir), fn {:ok, h} -> h.kind == :summary end) |> elem(1)
     assert [{_, %{count: 63, coverage: 31}}] = Store.range(dir, summary, 3_600, h0, h0 + 3_600)
 
-    start_supervised!({Lookback, otp_app: :lookback, path: tmp, ticker: false, metrics: @metrics})
+    start_supervised!({Lookback, otp_app: :lookback, host_metrics: false, path: tmp, ticker: false, metrics: @metrics})
     # Its first event registers the series again and is dropped.
     op.(1)
     :sys.get_state(Flusher.name(Lookback))

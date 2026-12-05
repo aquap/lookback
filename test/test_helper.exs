@@ -11,4 +11,6 @@ Application.put_env(:phoenix, :json_library, Jason)
 {:ok, _} = TestApp.Endpoint.start_link()
 
 Logger.configure(level: :warning)
+# Started only by the tests that need it.
+Application.stop(:os_mon)
 ExUnit.start(exclude: [:perf, :browser])

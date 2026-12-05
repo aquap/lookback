@@ -61,6 +61,7 @@ defmodule Lookback.Flusher do
       last_tick: nil,
       # Series whose file could not be created; retried each minute.
       disabled: [],
+      no_os_mon: opts[:no_os_mon] == true,
       # The schema_migrations read in flight, and when the last one started.
       migrations: nil,
       migrations_at: nil
@@ -79,7 +80,9 @@ defmodule Lookback.Flusher do
       name: Keyword.fetch!(opts, :name),
       otp_app: otp_app,
       dir: Path.join(root, app_dir),
-      metrics: Keyword.get_lazy(opts, :metrics, &Lookback.Metrics.default/0),
+      metrics:
+        Keyword.get_lazy(opts, :metrics, &Lookback.Metrics.default/0) ++
+          if(opts[:host_metrics], do: Lookback.Host.metrics(), else: []),
       tiers: Keyword.get(opts, :tiers, @tiers),
       max_series: Keyword.get(opts, :max_series, 300),
       max_series_per_metric: Keyword.get(opts, :max_series_per_metric, 50),
@@ -109,6 +112,7 @@ defmodule Lookback.Flusher do
     end
 
     if ephemeral?(dir), do: warn(state, :ephemeral_path, %{path: dir})
+    if state.no_os_mon, do: warn(state, :no_os_mon, %{})
 
     for {:ok, header} <- Store.File.headers(dir) do
       :ets.insert(state.meta, {{:series, header.id}, header})

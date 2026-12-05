@@ -9,7 +9,7 @@ defmodule Lookback.CapsTest do
   @moduletag :tmp_dir
 
   defp start(dir, metrics, opts \\ []) do
-    start_supervised!({Lookback, [otp_app: :lookback, path: dir, ticker: false, metrics: metrics] ++ opts})
+    start_supervised!({Lookback, [otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: metrics] ++ opts})
   end
 
   defp sync, do: :sys.get_state(Flusher.name(Lookback))
