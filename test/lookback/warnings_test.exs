@@ -4,6 +4,8 @@ defmodule Lookback.WarningsTest do
   @endpoint TestApp.Endpoint
 
   import ExUnit.CaptureLog
+  import Phoenix.ConnTest, only: [build_conn: 0]
+  import Phoenix.LiveViewTest
   import Telemetry.Metrics
 
   alias Lookback.Flusher
@@ -25,7 +27,7 @@ defmodule Lookback.WarningsTest do
     assert codes() == [:ephemeral_path]
     assert log =~ "ephemeral_path"
 
-    {:ok, _view, html} = Phoenix.LiveViewTest.live(Phoenix.ConnTest.build_conn(), "/dashboard/lookback")
+    {:ok, _view, html} = live(build_conn(), "/dashboard/lookback")
     assert html =~ "not persistent"
   end
 
