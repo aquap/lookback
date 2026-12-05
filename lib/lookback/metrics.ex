@@ -53,7 +53,7 @@ defmodule Lookback.Metrics do
 
   @doc """
   `phoenix/0`, `repo/1` for each repo in the app's `:ecto_repos`, and `vm/0`.
-  The app is the running Lookback's `:otp_app`.
+  The app is the running Lookback's `:otp_app`, or else the caller's application.
   """
   def default, do: default(otp_app())
 
@@ -71,10 +71,18 @@ defmodule Lookback.Metrics do
     end
   end
 
+  # Before Lookback starts (for example in the host's Telemetry init), the
+  # calling process's application is the host app.
   defp otp_app do
     case Lookback.config() do
-      %{otp_app: app} -> app
-      nil -> nil
+      %{otp_app: app} ->
+        app
+
+      nil ->
+        case :application.get_application() do
+          {:ok, app} -> app
+          :undefined -> nil
+        end
     end
   end
 
