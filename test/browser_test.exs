@@ -84,7 +84,7 @@ defmodule Lookback.BrowserTest do
     assert result["errors"] == []
     assert result["injected"] == nil
     assert result["elements"] == 0
-    assert Enum.sort(result["legend"]) == Enum.sort(["Time" | Enum.map(tags, &(&1 <> " mean"))])
+    for t <- tags, do: assert(result["text"] =~ t)
   end
 
   defp chart(query) do

@@ -141,13 +141,30 @@ defmodule Lookback do
   @doc """
   Records a manual marker, drawn on every chart. Returns `:ok`.
 
-  `label` is cut to 200 bytes. `data` is a map kept with the marker; it is
-  dropped, with a log line, if the marker would not fit a 64 KB log record.
+  `label` is cut to 200 bytes. `data` is a map kept with the marker. Atoms in
+  it other than `true`, `false` and `nil` are stored as strings, because an
+  atom created at runtime may not exist when the log is read at the next boot.
+  The data is dropped, with a log line, if the marker would not fit a 64 KB
+  log record.
   """
   def mark(label, data \\ %{}, name \\ __MODULE__) when is_map(data) do
     label = label |> to_string() |> binary_slice(0, 200)
-    GenServer.cast(Lookback.Flusher.name(name), {:mark, label, data})
+    GenServer.cast(Lookback.Flusher.name(name), {:mark, label, without_atoms(data)})
   end
+
+  defp without_atoms(v) when is_boolean(v) or is_nil(v), do: v
+  defp without_atoms(v) when is_atom(v), do: Atom.to_string(v)
+  defp without_atoms(%_{} = struct), do: struct
+
+  defp without_atoms(%{} = map),
+    do: Map.new(map, fn {k, v} -> {without_atoms(k), without_atoms(v)} end)
+
+  defp without_atoms(list) when is_list(list), do: Enum.map(list, &without_atoms/1)
+
+  defp without_atoms(tuple) when is_tuple(tuple),
+    do: tuple |> Tuple.to_list() |> without_atoms() |> List.to_tuple()
+
+  defp without_atoms(v), do: v
 
   @doc false
   def events(from, to, name \\ __MODULE__) do

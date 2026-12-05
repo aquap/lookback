@@ -52,7 +52,7 @@ defmodule Lookback.EventsTest do
     Lookback.mark(String.duplicate("x", 300), %{by: "ops"})
     capture_log(fn -> Flusher.tick(Lookback, at: 100) && Flusher.tick(Lookback, at: 40) end)
 
-    assert [{_, :mark, %{label: label, by: "ops"}}, {_, :warning, %{code: :clock_step}}] =
+    assert [{_, :mark, %{:label => label, "by" => "ops"}}, {_, :warning, %{code: :clock_step}}] =
              Enum.reject(Lookback.events(0, System.os_time(:second) + 1), &(elem(&1, 1) == :boot))
 
     assert byte_size(label) == 200

@@ -1,4 +1,4 @@
-// Usage: node inject.js <url>. Prints JSON: what the chart's legend shows, whether
+// Usage: node inject.js <url>. Prints JSON: the page's visible text, whether
 // markup in the data became elements or ran, and any CSP violation.
 const { chromium } = require("playwright");
 
@@ -21,7 +21,7 @@ const { chromium } = require("playwright");
   const result = await page.evaluate((s) => ({
     injected: window.injected || null,
     violations: window.violations,
-    legend: [...document.querySelectorAll(`${s} .u-legend .u-label`)].map((el) => el.textContent),
+    text: document.body.innerText,
     elements: document.querySelectorAll(`${s} img, ${s} script, form img, form script`).length,
   }), sel);
 

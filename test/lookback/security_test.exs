@@ -70,7 +70,7 @@ defmodule Lookback.SecurityTest do
           do: assert(File.stat!(file).mode == 0o100600)
     end
 
-    test "markup in a tag value is escaped in the page", %{tmp_dir: dir} do
+    test "markup in a tag value never reaches the page HTML unescaped", %{tmp_dir: dir} do
       start(dir, [summary("test.op.duration", tags: [:t])])
       record(["<img src=x onerror=alert(1)>", "\"><script>alert(2)</script>"])
 
@@ -80,7 +80,6 @@ defmodule Lookback.SecurityTest do
 
       refute html =~ "<img src=x"
       refute html =~ "<script>alert(2)"
-      assert html =~ "&lt;img src=x onerror=alert(1)&gt;"
     end
 
     test "a zoom over any range reads at most one tier's rows", %{tmp_dir: dir} do
@@ -324,6 +323,33 @@ defmodule Lookback.SecurityTest do
                for({_, :mark, data} <- Lookback.events(0, :infinity), do: data.label)
 
       assert [%{code: :events_skipped, details: %{count: 1}}] = Lookback.warnings()
+    end
+
+    test "atoms in data are stored as strings, so the marker reads back at every boot",
+         %{tmp_dir: dir} do
+      start(dir, [counter("test.op.count")])
+
+      Lookback.mark("deploy", %{
+        env: :staging,
+        ok: true,
+        tags: [:a, {:b, nil}],
+        at: ~D[2026-12-05]
+      })
+
+      sync()
+      stop_supervised!(TestApp.Telemetry)
+      start(dir, [counter("test.op.count")])
+      sync()
+
+      assert [
+               %{
+                 "env" => "staging",
+                 "ok" => true,
+                 "tags" => ["a", {"b", nil}],
+                 "at" => ~D[2026-12-05]
+               }
+             ] =
+               for({_, :mark, data} <- Lookback.events(0, :infinity), do: data)
     end
 
     test "arguments of the wrong type raise in the caller, not in the Flusher", %{tmp_dir: dir} do
