@@ -48,7 +48,11 @@ defmodule Lookback.Flusher do
       parity: parity,
       specs: specs,
       handlers: handlers,
-      series: %{}
+      series: %{},
+      # Start of the minute currently being recorded, and a closed half still
+      # waiting for its grace period.
+      open: div(System.os_time(:second), 60) * 60,
+      pending: nil
     }
 
     if opts[:ticker] != false, do: schedule_boundary()
@@ -93,7 +97,7 @@ defmodule Lookback.Flusher do
   @impl true
   def handle_call({:tick, t}, _from, state) do
     half = flip(state)
-    {:reply, :ok, close(state, t - 60, half)}
+    {:reply, :ok, close(%{state | open: t}, t - 60, half)}
   end
 
   def handle_call({:put, rows}, _from, state) do
@@ -111,12 +115,13 @@ defmodule Lookback.Flusher do
   def handle_info(:boundary, state) do
     t = div(System.os_time(:second), 60) * 60
     half = flip(state)
-    Process.send_after(self(), {:close, t - 60, half}, @grace)
+    Process.send_after(self(), :close, @grace)
     schedule_boundary()
-    {:noreply, state}
+    {:noreply, %{state | open: t, pending: {t - 60, half}}}
   end
 
-  def handle_info({:close, minute, half}, state), do: {:noreply, close(state, minute, half)}
+  def handle_info(:close, %{pending: {minute, half}} = state), do: {:noreply, close(state, minute, half)}
+  def handle_info(:close, state), do: {:noreply, state}
 
   def handle_info({:handler_error, kind, reason}, state) do
     Logger.warning("Lookback handler error: " <> Exception.format_banner(kind, reason))
@@ -126,6 +131,9 @@ defmodule Lookback.Flusher do
   @impl true
   def terminate(_reason, state) do
     Enum.each(state.handlers, &:telemetry.detach/1)
+    state = with %{pending: {minute, half}} <- state, do: close(state, minute, half)
+    # The open minute and the open coarse buckets are written as partial rows.
+    close(state, state.open, flip(state), true)
   end
 
   defp schedule_boundary do
@@ -146,7 +154,7 @@ defmodule Lookback.Flusher do
     header = header(state, spec.metric, tags, System.os_time(:second))
     {counters, atomics} = Recorder.new_arrays(spec)
     :ets.insert(state.series_table, {key, counters, atomics, scale, header.id})
-    entry = %{spec: spec, header: header, refs: {counters, atomics, scale, header.id}, aggs: %{}, last: nil}
+    entry = %{spec: spec, header: header, refs: {counters, atomics, scale, header.id}, aggs: nil, last: nil}
     put_in(state.series[key], entry)
   end
 
@@ -165,10 +173,10 @@ defmodule Lookback.Flusher do
     end
   end
 
-  defp close(state, minute, half) do
+  defp close(state, minute, half, final? \\ false) do
     {rows, series} =
       Enum.map_reduce(state.series, [], fn {key, entry}, acc ->
-        {rows, entry} = close_series(state, entry, minute, half)
+        {rows, entry} = close_series(state, entry, minute, half, final?)
         {rows, [{key, entry} | acc]}
       end)
 
@@ -179,10 +187,14 @@ defmodule Lookback.Flusher do
       {:error, reason} -> Logger.warning("Lookback could not write: #{inspect(reason)}")
     end
 
-    %{state | series: Map.new(series)}
+    %{state | series: Map.new(series), pending: nil}
   end
 
-  defp close_series(state, %{spec: spec, header: header} = entry, minute, half) do
+  defp close_series(state, %{aggs: nil} = entry, minute, half, final?) do
+    close_series(state, %{entry | aggs: rebuild(state, entry, minute)}, minute, half, final?)
+  end
+
+  defp close_series(state, %{spec: spec, header: header} = entry, minute, half, final?) do
     last = last_value(state, entry)
     bucket = Bucket.take(spec, entry.refs, half, last)
     bucket = if spec.kind == :last_value, do: Bucket.sample_last(%{bucket | last: bucket.last || entry.last}), else: bucket
@@ -199,14 +211,33 @@ defmodule Lookback.Flusher do
           end
 
         agg = Bucket.merge(agg, bucket)
-        rows = for {t, a} <- stale, do: {header, step, t, Bucket.row(a, spec.kind, header.histogram)}
+        row = &{header, step, &1, Bucket.row(&2, spec.kind, header.histogram, div(step, 60))}
+        rows = for {t, a} <- stale, a, do: row.(t, a)
 
-        if minute + 60 == start + step,
-          do: {rows ++ [{header, step, start, Bucket.row(agg, spec.kind, header.histogram)}], Map.delete(aggs, step)},
+        if final? or minute + 60 == start + step,
+          do: {rows ++ [row.(start, agg)], Map.delete(aggs, step)},
           else: {rows, Map.put(aggs, step, {start, agg})}
       end)
 
     {rows, %{entry | aggs: aggs, last: bucket.last}}
+  end
+
+  # After a restart or crash, the open buckets of every tier are rebuilt from
+  # the 1-minute rows already on disk, including a partial row for `minute`
+  # written at shutdown, so a deploy does not cut a hole in the coarse tiers.
+  defp rebuild(state, %{header: header, spec: spec}, minute) do
+    [%{step: fine} | _] = header.tiers
+
+    for %{step: step} <- header.tiers, into: %{} do
+      start = div(minute, step) * step
+
+      agg =
+        for {_t, row} <- Store.File.range(state.config.dir, header, fine, start, minute + 60), row, reduce: nil do
+          agg -> Bucket.merge(agg, Bucket.from_row(row, spec.kind))
+        end
+
+      {step, {start, agg}}
+    end
   end
 
   defp last_value(_state, %{spec: %{kind: kind}}) when kind != :last_value, do: nil

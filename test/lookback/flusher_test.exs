@@ -102,4 +102,28 @@ defmodule Lookback.FlusherTest do
     rows = Store.range(dir, header(:counter, ~w(test op count)), 60, h0, h0 + 22 * 60)
     assert rows |> Enum.map(fn {_, r} -> r.count end) |> Enum.sum() == 40_000
   end
+
+  test "a restart mid-hour keeps the hour whole", %{tmp_dir: tmp, dir: dir} do
+    h0 = div(System.os_time(:second), 3_600) * 3_600 - 3 * 3_600
+    op = fn n -> for _ <- 1..n, do: :telemetry.execute([:test, :op], %{duration: 1}) end
+
+    op.(1)
+    Flusher.tick(Lookback, at: h0)
+    for i <- 1..30, do: op.(2) && Flusher.tick(Lookback, at: h0 + i * 60)
+    op.(3)
+
+    # An orderly stop writes the open minute and the open hour as partial rows.
+    stop_supervised!(Lookback)
+    summary = Enum.find(Store.headers(dir), fn {:ok, h} -> h.kind == :summary end) |> elem(1)
+    assert [{_, %{count: 63, coverage: 31}}] = Store.range(dir, summary, 3_600, h0, h0 + 3_600)
+
+    start_supervised!({Lookback, otp_app: :lookback, path: tmp, ticker: false, metrics: @metrics})
+    # Its first event registers the series again and is dropped.
+    op.(1)
+    :sys.get_state(Flusher.name(Lookback))
+    for i <- 31..60, do: op.(2) && Flusher.tick(Lookback, at: h0 + i * 60)
+
+    assert [{_, %{count: 123, coverage: 60}}] = Store.range(dir, summary, 3_600, h0, h0 + 3_600)
+    assert [{_, %{count: 5, coverage: 1}}] = Store.range(dir, summary, 60, h0 + 30 * 60, h0 + 31 * 60)
+  end
 end

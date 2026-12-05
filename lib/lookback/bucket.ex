@@ -5,7 +5,9 @@ defmodule Lookback.Bucket do
 
   alias Lookback.Recorder
 
-  defstruct count: 0, sum: 0, min: nil, max: nil, last: nil, hist: nil, coverage: 0
+  # `q` holds quantiles known only as values (rebuilt from rows on disk); they
+  # merge by taking the maximum, the same rule the read path uses.
+  defstruct count: 0, sum: 0, min: nil, max: nil, last: nil, hist: nil, q: nil, coverage: 0
 
   @quantiles [p50: 0.5, p90: 0.9, p99: 0.99, p999: 0.999]
 
@@ -51,9 +53,27 @@ defmodule Lookback.Bucket do
       max: pick(a.max, b.max, &max/2),
       last: b.last || a.last,
       hist: merge_hist(a.hist, b.hist),
+      q: merge_q(a.q, b.q),
       coverage: a.coverage + b.coverage
     }
   end
+
+  @doc "An aggregate rebuilt from a row read back from disk."
+  def from_row(row, kind) do
+    %__MODULE__{
+      count: trunc(Map.get(row, :count) || 0),
+      sum: Map.get(row, :sum) || 0,
+      min: Map.get(row, :min),
+      max: Map.get(row, :max),
+      last: Map.get(row, :last),
+      q: if(kind == :distribution, do: Map.take(row, Keyword.keys(@quantiles))),
+      coverage: row.coverage
+    }
+  end
+
+  defp merge_q(nil, b), do: b
+  defp merge_q(a, nil), do: a
+  defp merge_q(a, b), do: Map.merge(a, b, fn _k, x, y -> pick(x, y, &max/2) end)
 
   defp pick(nil, b, _f), do: b
   defp pick(a, nil, _f), do: a
@@ -66,15 +86,24 @@ defmodule Lookback.Bucket do
     a |> Tuple.to_list() |> Enum.zip_with(Tuple.to_list(b), &+/2) |> List.to_tuple()
   end
 
-  @doc "The row for an aggregate of `kind`. `histogram` is `{min, gamma, buckets}` in the metric unit."
-  def row(%__MODULE__{} = b, :counter, _histogram), do: %{count: b.count, coverage: b.coverage}
-  def row(b, :sum, _histogram), do: %{sum: b.sum, coverage: b.coverage}
-  def row(b, :last_value, _histogram), do: %{last: b.last, min: b.min, max: b.max, coverage: b.coverage}
-  def row(b, :summary, _histogram), do: %{count: b.count, sum: b.sum, min: b.min, max: b.max, coverage: b.coverage}
+  @doc """
+  The row for an aggregate of `kind`. `histogram` is `{min, gamma, buckets}` in
+  the metric unit; coverage is capped at `minutes`, the bucket's length.
+  """
+  def row(%__MODULE__{} = b, kind, histogram, minutes) do
+    b |> fields(kind, histogram) |> Map.put(:coverage, min(b.coverage, minutes))
+  end
 
-  def row(b, :distribution, histogram) do
-    quantiles = Map.new(@quantiles, fn {name, q} -> {name, quantile(b.hist, q, histogram)} end)
-    Map.merge(row(b, :summary, histogram), quantiles)
+  defp fields(b, :counter, _histogram), do: %{count: b.count}
+  defp fields(b, :sum, _histogram), do: %{sum: b.sum}
+  defp fields(b, :last_value, _histogram), do: %{last: b.last, min: b.min, max: b.max}
+  defp fields(b, :summary, _histogram), do: %{count: b.count, sum: b.sum, min: b.min, max: b.max}
+
+  defp fields(b, :distribution, histogram) do
+    quantiles =
+      Map.new(@quantiles, fn {name, q} -> {name, pick(quantile(b.hist, q, histogram), b.q && b.q[name], &max/2)} end)
+
+    Map.merge(fields(b, :summary, histogram), quantiles)
   end
 
   @doc "The q-quantile of a histogram, as the midpoint estimate of its bucket."
