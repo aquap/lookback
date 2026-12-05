@@ -1,27 +1,58 @@
 defmodule Lookback.Flusher do
   @moduledoc false
-  # Owns Lookback's ETS tables and writes closed buckets to disk.
+  # Owns Lookback's ETS tables, counters and telemetry handlers. Each minute it
+  # flips the parity flag, reads the half that just closed, merges it into the
+  # coarser tiers and writes every closed row with one pwrite per file.
 
   use GenServer
 
-  alias Lookback.{Series, Store}
+  require Logger
+
+  alias Lookback.{Bucket, Recorder, Series, Store}
 
   @tiers [{60, 2_880}, {600, 4_320}, {3_600, 9_600}]
+  @grace 2_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: name(opts[:name]))
 
   def name(lookback), do: Module.concat(lookback, Flusher)
 
-  @doc "Writes closed rows, given as `{metric, tags, step, t, row}`, creating series as needed."
+  @doc """
+  Closes the minute ending at `t` (a minute boundary), exactly as the ticker
+  does, but without the grace period. For tests started with `ticker: false`.
+  """
+  def tick(lookback, at: t), do: GenServer.call(name(lookback), {:tick, t})
+
+  @doc false
+  # Writes closed rows, given as `{metric, tags, step, t, row}`, creating series as needed.
   def put(lookback, rows), do: GenServer.call(name(lookback), {:put, rows})
 
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
     config = config(opts)
-    table = :ets.new(Lookback.table(config.name), [:named_table, :public, read_concurrency: true])
-    :ets.insert(table, {:config, config})
-    {:ok, %{config: config, table: table}, {:continue, :open}}
+    meta = :ets.new(Lookback.table(config.name), [:named_table, :public, read_concurrency: true])
+    series = :ets.new(:series, [:public, read_concurrency: true])
+    last = :ets.new(:last, [:public, write_concurrency: true])
+    parity = :atomics.new(1, [])
+    :ets.insert(meta, {:config, config})
+
+    specs = config.metrics |> Enum.with_index(fn m, i -> Recorder.spec(i, m) end) |> List.to_tuple()
+    handlers = attach(config.name, specs, %{parity: parity, series: series, last: last, flusher: self()})
+
+    state = %{
+      config: config,
+      meta: meta,
+      series_table: series,
+      last: last,
+      parity: parity,
+      specs: specs,
+      handlers: handlers,
+      series: %{}
+    }
+
+    if opts[:ticker] != false, do: schedule_boundary()
+    {:ok, state, {:continue, :open}}
   end
 
   defp config(opts) do
@@ -38,39 +69,152 @@ defmodule Lookback.Flusher do
     }
   end
 
+  defp attach(name, specs, config) do
+    specs
+    |> Tuple.to_list()
+    |> Enum.group_by(& &1.metric.event_name)
+    |> Enum.map(fn {event, specs} ->
+      id = {name, event}
+      :telemetry.detach(id)
+      :ok = :telemetry.attach(id, event, &Recorder.handle_event/4, Map.put(config, :specs, specs))
+      id
+    end)
+  end
+
   @impl true
   def handle_continue(:open, state) do
     for {:ok, header} <- Store.File.headers(state.config.dir) do
-      :ets.insert(state.table, {{:series, header.id}, header})
+      :ets.insert(state.meta, {{:series, header.id}, header})
     end
 
     {:noreply, state}
   end
 
   @impl true
+  def handle_call({:tick, t}, _from, state) do
+    half = flip(state)
+    {:reply, :ok, close(state, t - 60, half)}
+  end
+
   def handle_call({:put, rows}, _from, state) do
     now = System.os_time(:second)
-
-    rows =
-      for {metric, tags, step, t, row} <- rows do
-        {ensure_series(state, metric, tags, now), step, t, row}
-      end
-
+    rows = for {metric, tags, step, t, row} <- rows, do: {header(state, metric, tags, now), step, t, row}
     {:reply, Store.File.put(state.config.dir, rows), state}
   end
 
-  defp ensure_series(state, metric, tags, now) do
+  @impl true
+  def handle_cast({:register, key, scale}, state) do
+    {:noreply, if(Map.has_key?(state.series, key), do: state, else: register(state, key, scale))}
+  end
+
+  @impl true
+  def handle_info(:boundary, state) do
+    t = div(System.os_time(:second), 60) * 60
+    half = flip(state)
+    Process.send_after(self(), {:close, t - 60, half}, @grace)
+    schedule_boundary()
+    {:noreply, state}
+  end
+
+  def handle_info({:close, minute, half}, state), do: {:noreply, close(state, minute, half)}
+
+  def handle_info({:handler_error, kind, reason}, state) do
+    Logger.warning("Lookback handler error: " <> Exception.format_banner(kind, reason))
+    {:noreply, state}
+  end
+
+  @impl true
+  def terminate(_reason, state) do
+    Enum.each(state.handlers, &:telemetry.detach/1)
+  end
+
+  defp schedule_boundary do
+    ms = System.os_time(:millisecond)
+    Process.send_after(self(), :boundary, 60_000 - rem(ms, 60_000))
+  end
+
+  # Flips the parity flag and returns the half that just closed.
+  defp flip(%{parity: parity}) do
+    old = :atomics.get(parity, 1)
+    :atomics.put(parity, 1, 1 - old)
+    old
+  end
+
+  defp register(state, {index, tag_tuple} = key, scale) do
+    spec = elem(state.specs, index)
+    tags = spec.metric.tags |> Enum.take(tuple_size(tag_tuple)) |> Enum.zip(Tuple.to_list(tag_tuple)) |> Map.new()
+    header = header(state, spec.metric, tags, System.os_time(:second))
+    {counters, atomics} = Recorder.new_arrays(spec)
+    :ets.insert(state.series_table, {key, counters, atomics, scale, header.id})
+    entry = %{spec: spec, header: header, refs: {counters, atomics, scale, header.id}, aggs: %{}, last: nil}
+    put_in(state.series[key], entry)
+  end
+
+  defp header(state, metric, tags, now) do
     id = Series.id(metric, tags)
 
-    case :ets.lookup(state.table, {:series, id}) do
+    case :ets.lookup(state.meta, {:series, id}) do
       [{_, header}] ->
         header
 
       [] ->
         header = Series.header(metric, tags, state.config.tiers, now)
         :ok = Store.File.create(state.config.dir, header)
-        :ets.insert(state.table, {{:series, id}, header})
+        :ets.insert(state.meta, {{:series, id}, header})
         header
+    end
+  end
+
+  defp close(state, minute, half) do
+    {rows, series} =
+      Enum.map_reduce(state.series, [], fn {key, entry}, acc ->
+        {rows, entry} = close_series(state, entry, minute, half)
+        {rows, [{key, entry} | acc]}
+      end)
+
+    rows = List.flatten(rows)
+
+    case Store.File.put(state.config.dir, rows) do
+      :ok -> :ok
+      {:error, reason} -> Logger.warning("Lookback could not write: #{inspect(reason)}")
+    end
+
+    %{state | series: Map.new(series)}
+  end
+
+  defp close_series(state, %{spec: spec, header: header} = entry, minute, half) do
+    last = last_value(state, entry)
+    bucket = Bucket.take(spec, entry.refs, half, last)
+    bucket = if spec.kind == :last_value, do: Bucket.sample_last(%{bucket | last: bucket.last || entry.last}), else: bucket
+
+    {rows, aggs} =
+      Enum.flat_map_reduce(header.tiers, entry.aggs, fn %{step: step}, aggs ->
+        start = div(minute, step) * step
+
+        {stale, agg} =
+          case aggs do
+            %{^step => {^start, agg}} -> {[], agg}
+            %{^step => {old, agg}} -> {[{old, agg}], nil}
+            _ -> {[], nil}
+          end
+
+        agg = Bucket.merge(agg, bucket)
+        rows = for {t, a} <- stale, do: {header, step, t, Bucket.row(a, spec.kind, header.histogram)}
+
+        if minute + 60 == start + step,
+          do: {rows ++ [{header, step, start, Bucket.row(agg, spec.kind, header.histogram)}], Map.delete(aggs, step)},
+          else: {rows, Map.put(aggs, step, {start, agg})}
+      end)
+
+    {rows, %{entry | aggs: aggs, last: bucket.last}}
+  end
+
+  defp last_value(_state, %{spec: %{kind: kind}}) when kind != :last_value, do: nil
+
+  defp last_value(state, %{refs: {_, _, _, id}}) do
+    case :ets.lookup(state.last, id) do
+      [{_, v}] -> v
+      [] -> nil
     end
   end
 end

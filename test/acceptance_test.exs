@@ -34,7 +34,7 @@ defmodule Lookback.AcceptanceTest do
     {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=13mo")
 
     assert_push_event view, "lookback:data", %{id: @chart, tier: @hour} = year
-    assert [%{label: "all", cols: %{p99: p99}}] = year.series
+    assert %{cols: %{p99: p99}} = Enum.find(year.series, &(&1.label == "all"))
     assert length(p99) <= 1_000
     assert Enum.max(Enum.reject(p99, &is_nil/1)) == 1_500.0
 
@@ -42,7 +42,7 @@ defmodule Lookback.AcceptanceTest do
     render_hook(view, "lookback:zoom", %{"from" => from, "to" => from + @day})
 
     assert_push_event view, "lookback:data", %{id: @chart, tier: 600, start: ^from, step: 600} = day
-    assert [%{cols: %{p50: p50}}] = day.series
+    assert %{cols: %{p50: p50}} = Enum.find(day.series, &(&1.label == "all"))
     assert length(p50) == 144
   end
 end

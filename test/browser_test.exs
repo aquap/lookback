@@ -27,7 +27,7 @@ defmodule Lookback.BrowserTest do
     result = Jason.decode!(out)
 
     assert result["errors"] == []
-    assert result["before"]["series"] == ["Time", "p50", "p90", "p99", "p999"]
+    assert ["Time", "all p50", "all p90", "all p99", "all p999" | _] = result["before"]["series"]
     assert result["before"]["points"] in 900..1_000
     assert result["after"]["step"] < result["before"]["step"]
   end
