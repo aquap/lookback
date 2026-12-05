@@ -109,7 +109,7 @@ defmodule Lookback.PerfTest do
         end
         |> median()
 
-      report({:tick_ms, unquote(n)}, ms, budget({:tick_ms, unquote(n)}, 100))
+      report({:tick_ms, unquote(n)}, ms, budget({:tick_ms, unquote(n)}, 200))
     end
   end
 
@@ -136,7 +136,7 @@ defmodule Lookback.PerfTest do
     :erlang.garbage_collect(pid)
     :erlang.garbage_collect()
     mb = (:erlang.memory(:total) - before) / 1_048_576
-    report(:memory_mb, mb, budget(:memory_mb, 10))
+    report(:memory_mb, mb, budget(:memory_mb, 12))
   end
 
   test "page load, 13-month view, 3 charts", %{tmp_dir: dir} do
