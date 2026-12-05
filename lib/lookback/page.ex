@@ -44,6 +44,14 @@ defmodule Lookback.Page do
     quote do: sigil_H(unquote({:<<>>, [], [template]}), [])
   end
 
+  # Marker kinds, each a toolbar toggle, all on by default.
+  @marker_kinds [
+    {"deploy", "releases"},
+    {"restart", "restarts"},
+    {"migration", "migrations"},
+    {"mark", "marks"}
+  ]
+
   @impl true
   def init(opts), do: {:ok, %{lookback: Keyword.get(opts, :name, Lookback)}}
 
@@ -56,7 +64,15 @@ defmodule Lookback.Page do
     groups = if config, do: groups(config.metrics), else: []
 
     {:ok,
-     assign(socket, lookback: lookback, config: config, groups: groups, uplot_css: @uplot_css)}
+     assign(socket,
+       lookback: lookback,
+       config: config,
+       groups: groups,
+       uplot_css: @uplot_css,
+       selected: %{},
+       choices: %{},
+       markers: Enum.map(@marker_kinds, &elem(&1, 0))
+     )}
   end
 
   @impl true
@@ -110,14 +126,31 @@ defmodule Lookback.Page do
     {:noreply, push_charts(socket, from, to, System.os_time(:second))}
   end
 
+  def handle_event("lookback:series", %{"chart" => id} = params, socket) do
+    socket = update(socket, :selected, &Map.put(&1, id, Map.get(params, "labels", [])))
+    {from, to} = socket.assigns.window
+    {:noreply, push_charts(socket, from, to, System.os_time(:second))}
+  end
+
+  def handle_event("lookback:markers", %{"kind" => kind}, socket) do
+    markers = socket.assigns.markers
+
+    socket =
+      assign(socket, markers: if(kind in markers, do: markers -- [kind], else: [kind | markers]))
+
+    {from, to} = socket.assigns.window
+    {:noreply, push_charts(socket, from, to, System.os_time(:second))}
+  end
+
   def handle_event("lookback:reset", _params, socket) do
     send(self(), :load)
     {:noreply, assign(socket, zoom: nil)}
   end
 
   defp push_charts(%{assigns: %{group: {_, metrics}}} = socket, from, to, now) do
+    socket = assign(socket, window: {from, to})
     headers = Enum.group_by(Lookback.headers(socket.assigns.lookback), & &1.name)
-    markers = markers(socket.assigns.lookback, from, to)
+    markers = markers(socket.assigns.lookback, from, to, socket.assigns.markers)
 
     Enum.reduce(metrics, socket, fn metric, socket ->
       name = Lookback.Series.name(metric)
@@ -128,14 +161,15 @@ defmodule Lookback.Page do
           push_event(socket, "lookback:data", %{id: chart_id(metric), empty: %{since: nil}})
 
         series ->
-          series = series |> Enum.sort_by(&{&1.tags != %{}, Enum.sort(&1.tags)}) |> Enum.take(10)
-          payload = payload(socket, series, from, to, now)
+          id = chart_id(metric)
+          {payload, ranked, chosen} = choose(payload(socket, series, from, to, now), socket, id)
 
-          push_event(
-            socket,
+          socket
+          |> update(:choices, &Map.put(&1, id, {ranked, chosen}))
+          |> push_event(
             "lookback:data",
             Map.merge(payload, %{
-              id: chart_id(metric),
+              id: id,
               unit: unit(metric),
               markers: markers,
               empty: empty(payload, series)
@@ -146,6 +180,39 @@ defmodule Lookback.Page do
   end
 
   defp push_charts(socket, _from, _to, _now), do: socket
+
+  # Series ranked by the mean of their first column in the window; by default
+  # "all" plus the highest, up to 10 lines.
+  @shown 10
+
+  defp choose(payload, socket, id) do
+    ranked =
+      payload.series
+      |> Enum.sort_by(&{&1.label != "all", -mean(&1.cols[hd(payload.columns)])})
+      |> Enum.map(& &1.label)
+
+    chosen = Map.get(socket.assigns.selected, id, Enum.take(ranked, @shown))
+    order = ranked |> Enum.with_index() |> Map.new()
+
+    keep =
+      &(&1
+        |> Enum.filter(fn s -> s.label in chosen end)
+        |> Enum.sort_by(fn s -> order[s.label] end))
+
+    payload =
+      payload
+      |> Map.update!(:series, keep)
+      |> then(fn p -> if p[:compare], do: update_in(p.compare.series, keep), else: p end)
+
+    {payload, ranked, chosen}
+  end
+
+  defp mean(values) do
+    case Enum.reject(values, &is_nil/1) do
+      [] -> 0
+      vs -> Enum.sum(vs) / length(vs)
+    end
+  end
 
   defp payload(socket, series, from, to, now) do
     config = socket.assigns.config
@@ -181,14 +248,14 @@ defmodule Lookback.Page do
     if values == [], do: %{since: headers |> Enum.map(& &1.created_at) |> Enum.min()}
   end
 
-  defp markers(lookback, from, to) do
+  defp markers(lookback, from, to, shown) do
     for {at, kind, data} <- Lookback.events(from, to, lookback),
-        kind in [:deploy, :restart, :migration, :mark] do
+        Atom.to_string(kind) in shown do
       %{at: at, kind: kind, label: marker_label(kind, data)}
     end
   end
 
-  defp marker_label(:deploy, data), do: "deploy #{data[:vsn]}"
+  defp marker_label(:deploy, data), do: "release #{data[:vsn]}"
   defp marker_label(:restart, _data), do: "restart"
   defp marker_label(:migration, data), do: "migration #{data[:version]}"
   defp marker_label(:mark, data), do: data[:label]
@@ -227,34 +294,69 @@ defmodule Lookback.Page do
       page={@page}
       extra_params={["range", "compare"]}
     >
-      <:item :for={{name, metrics} <- @groups} name={name}>
-        <div class="lookback-ranges">
-          <.link
-            :for={{range, _} <- ranges()}
-            patch={live_dashboard_path(@socket, @page, nav: name, range: range, compare: @compare)}
-            class={if range == @range, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
-          >{range}</.link>
-          <span class="ml-3">compare</span>
-          <.link
-            :for={{compare, _} <- compares()}
-            patch={live_dashboard_path(@socket, @page, nav: name, range: @range, compare: compare)}
-            class={if compare == @compare, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
-          >{compare}</.link>
-        </div>
-        <.card :for={metric <- metrics} title={Enum.join(metric.name, ".")}>
-          <div
-            id={chart_id(metric)}
-            phx-hook=".LookbackChart"
-            phx-update="ignore"
-            data-unit={unit(metric)}
-          >
-          </div>
-        </.card>
-      </:item>
+      <:item :for={{name, _metrics} <- @groups} name={name}></:item>
     </.live_nav_bar>
+    <div :if={@group} class="lookback-toolbar mb-2">
+      <.link
+        :for={{range, _} <- ranges()}
+        patch={
+          live_dashboard_path(@socket, @page, nav: elem(@group, 0), range: range, compare: @compare)
+        }
+        class={if range == @range, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
+      >{range}</.link>
+      <span class="ml-3 small">compare</span>
+      <.link
+        :for={{compare, _} <- compares()}
+        patch={
+          live_dashboard_path(@socket, @page, nav: elem(@group, 0), range: @range, compare: compare)
+        }
+        class={if compare == @compare, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
+      >{compare}</.link>
+      <span class="ml-3 small">markers</span>
+      <button
+        :for={{kind, label} <- marker_kinds()}
+        type="button"
+        phx-click="lookback:markers"
+        phx-value-kind={kind}
+        class={if kind in @markers, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
+      >{label}</button>
+    </div>
+    <.card :for={metric <- (@group && elem(@group, 1)) || []} title={Enum.join(metric.name, ".")}>
+      <.series_selector id={chart_id(metric)} choices={@choices[chart_id(metric)]} />
+      <div
+        id={chart_id(metric)}
+        phx-hook=".LookbackChart"
+        phx-update="ignore"
+        data-unit={unit(metric)}
+      >
+      </div>
+    </.card>
     """
   end
 
+  attr :id, :string, required: true
+  attr :choices, :any, default: nil
+
+  defp series_selector(%{choices: {ranked, _}} = assigns) when length(ranked) > 1 do
+    ~H"""
+    <details class="mb-2">
+      <summary class="small">
+        Series: {length(elem(@choices, 1))} of {length(elem(@choices, 0))}
+      </summary>
+      <form id={"#{@id}-series"} phx-change="lookback:series">
+        <input type="hidden" name="chart" value={@id} />
+        <label :for={label <- elem(@choices, 0)} class="small mr-3">
+          <input type="checkbox" name="labels[]" value={label} checked={label in elem(@choices, 1)} />
+          {label}
+        </label>
+      </form>
+    </details>
+    """
+  end
+
+  defp series_selector(assigns), do: ~H""
+
   defp ranges, do: @ranges
+  defp marker_kinds, do: @marker_kinds
   defp compares, do: @compares
 end

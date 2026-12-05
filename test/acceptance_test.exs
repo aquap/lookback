@@ -127,4 +127,45 @@ defmodule Lookback.AcceptanceTest do
     assert last_week |> Enum.reject(&is_nil/1) |> Enum.uniq() == [10.0]
     assert length(last_week) == length(current)
   end
+
+  test "a tagged chart shows the top 10 series and the selector replaces them" do
+    now = System.os_time(:second)
+
+    metric =
+      Enum.find(
+        Lookback.Metrics.default(),
+        &(&1.name == [:phoenix, :router_dispatch, :stop, :duration])
+      )
+
+    for n <- 1..12 do
+      History.write(Lookback, metric, %{route: "/r#{n}"}, 600, (now - 7 * @day)..now, fn _ ->
+        %{count: 600, sum: 0.0, min: 1.0, max: 9.0, p50: n * 1.0, p90: 5.0, p99: 8.0, p999: 9.0}
+      end)
+    end
+
+    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=7d")
+    assert_push_event view, "lookback:data", %{id: @chart} = top
+    assert length(top.series) == 10
+    assert ["all", "/r12", "/r11" | _] = Enum.map(top.series, & &1.label)
+
+    view
+    |> element("##{@chart}-series")
+    |> render_change(%{"chart" => @chart, "labels" => ["/r1", "/r2"]})
+
+    assert_push_event view, "lookback:data", %{id: @chart} = picked
+    assert Enum.map(picked.series, & &1.label) |> Enum.sort() == ["/r1", "/r2"]
+  end
+
+  test "marker kinds toggle off and on" do
+    Lookback.mark("load test")
+    :sys.get_state(Lookback.Flusher.name(Lookback))
+    get(build_conn(), "/dashboard/lookback")
+    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=1h")
+    assert_push_event view, "lookback:data", %{id: @chart, markers: [_ | _] = markers}
+    assert Enum.any?(markers, &(&1.kind == :mark))
+
+    view |> element("button", "marks") |> render_click()
+    assert_push_event view, "lookback:data", %{id: @chart, markers: markers}
+    refute Enum.any?(markers, &(&1.kind == :mark))
+  end
 end

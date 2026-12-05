@@ -43,13 +43,14 @@ defmodule Lookback.BrowserTest do
     result = chart("range=13mo")
 
     assert result["errors"] == []
-    assert ["Time", "all p50", "all p90", "all p99", "all p999" | _] = result["before"]["series"]
-    assert result["before"]["points"] in 900..1_000
+    lines = Enum.reject(result["before"]["series"], &String.ends_with?(&1, "(low)"))
+    assert ["Time", "all p99" | _] = lines
+    assert result["before"]["points"] in 450..500
     assert result["after"]["step"] < result["before"]["step"]
 
     compared = chart("range=30d&compare=previous")
     assert compared["errors"] == []
-    assert "all p50 (previous)" in compared["before"]["series"]
+    assert "all p99 (previous)" in compared["before"]["series"]
   end
 
   defp chart(query) do
