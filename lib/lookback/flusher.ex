@@ -119,14 +119,15 @@ defmodule Lookback.Flusher do
   defp attach(name, groups, config) do
     groups
     |> Enum.group_by(fn {_gid, {event, _, _, _}} -> event end, fn {gid, {_, tags, tv, specs}} ->
-      {gid, tags, tv, specs}
+      {gid, tags, if(tv == (&Function.identity/1), do: :identity, else: tv), specs,
+       Recorder.ops(specs)}
     end)
     |> Enum.map(fn {event, groups} ->
       id = {name, event}
       :telemetry.detach(id)
 
-      :ok =
-        :telemetry.attach(id, event, &Recorder.handle_event/4, Map.put(config, :groups, groups))
+      :persistent_term.put({Recorder, id}, Map.put(config, :groups, groups))
+      :ok = :telemetry.attach(id, event, &Recorder.handle_event/4, {Recorder, id})
 
       id
     end)
@@ -296,7 +297,11 @@ defmodule Lookback.Flusher do
 
   @impl true
   def terminate(_reason, state) do
-    Enum.each(state.handlers, &:telemetry.detach/1)
+    for id <- state.handlers do
+      :telemetry.detach(id)
+      :persistent_term.erase({Recorder, id})
+    end
+
     state = with %{pending: {minute, half}} <- state, do: close(state, minute, half)
     # The open minute and the open coarse buckets are written as partial rows.
     close(state, state.open, flip(state), true)

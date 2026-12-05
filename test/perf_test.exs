@@ -113,21 +113,18 @@ defmodule Lookback.PerfTest do
     end
   end
 
+  # Counts pwrite calls made by the Flusher. /proc/self/io syscw also counts
+  # the BEAM's own wakeup writes, about 2.7 per flush per file.
   test "write calls per second at 200 series", %{tmp_dir: dir} do
     series(dir, 200)
     Flusher.tick(Lookback, at: 1_700_000_040)
-    before = syscw()
+    pid = Process.whereis(Flusher.name(Lookback))
+    :erlang.trace(pid, true, [:call])
+    :erlang.trace_pattern({:prim_file, :pwrite, :_}, true, [:call_count])
     for i <- 1..10, do: Flusher.tick(Lookback, at: 1_700_000_040 + i * 60)
-    per_second = (syscw() - before) / (10 * 60)
-    report(:writes_per_s, per_second, budget(:writes_per_s, 10))
-  end
-
-  defp syscw do
-    "/proc/self/io"
-    |> File.read!()
-    |> then(&Regex.run(~r/syscw: (\d+)/, &1))
-    |> Enum.at(1)
-    |> String.to_integer()
+    {:call_count, calls} = :erlang.trace_info({:prim_file, :pwrite, 2}, :call_count)
+    :erlang.trace_pattern({:prim_file, :pwrite, :_}, false, [:call_count])
+    report(:writes_per_s, calls / (10 * 60), budget(:writes_per_s, 10))
   end
 
   test "memory at 1,000 series", %{tmp_dir: dir} do
@@ -137,6 +134,7 @@ defmodule Lookback.PerfTest do
     Flusher.tick(Lookback, at: 1_700_000_040)
     pid = Process.whereis(Flusher.name(Lookback))
     :erlang.garbage_collect(pid)
+    :erlang.garbage_collect()
     mb = (:erlang.memory(:total) - before) / 1_048_576
     report(:memory_mb, mb, budget(:memory_mb, 10))
   end

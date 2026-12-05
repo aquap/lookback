@@ -19,7 +19,16 @@ defmodule Lookback.MetricsTest do
 
   test "metrics/0 is the list the running Lookback records" do
     metrics = [Telemetry.Metrics.counter("a.b.count")]
-    start_supervised!({Lookback, otp_app: :lookback, host_metrics: false, ticker: false, path: "tmp/metrics_test", metrics: metrics})
+
+    start_supervised!(
+      {Lookback,
+       otp_app: :lookback,
+       host_metrics: false,
+       ticker: false,
+       path: "tmp/metrics_test",
+       metrics: metrics}
+    )
+
     on_exit(fn -> File.rm_rf!("tmp/metrics_test") end)
     assert Lookback.Metrics.metrics() == metrics
   end

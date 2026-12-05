@@ -7,6 +7,10 @@ defmodule Lookback.Recorder do
   #   count | sum | histogram (distributions only)
   # and an :atomics array holds min and max per half. Values are scaled to
   # integers: by 1 for series whose first value was an integer, by 10^6 otherwise.
+  #
+  # The counters are plain atomics, not :write_concurrency: a 318-slot array is
+  # 2.8 KB instead of 13 KB on 4 schedulers. An add costs ~7 ns more and slows to
+  # ~290 ns only while several processes hit the same series at once.
 
   alias Lookback.Series
 
@@ -94,7 +98,7 @@ defmodule Lookback.Recorder do
 
   @doc "Allocates the counters and atomics for one series."
   def new_arrays(spec) do
-    counters = :counters.new(2 * half_size(spec), [:write_concurrency])
+    counters = :counters.new(2 * half_size(spec), [:atomics])
     atomics = :atomics.new(4, signed: true)
     for half <- [0, 2], do: reset_min_max(atomics, half)
     {counters, atomics}
@@ -105,38 +109,104 @@ defmodule Lookback.Recorder do
     :atomics.put(atomics, half + 2, @max_sentinel)
   end
 
-  @doc "The telemetry handler. `config` is built by the Flusher."
-  def handle_event(_event, measurements, metadata, config) do
+  @doc """
+  The telemetry handler. Telemetry copies a handler's config out of its ETS
+  table on every event, so the config is only the `persistent_term` key of the
+  map the Flusher built.
+  """
+  def handle_event(_event, measurements, metadata, key) do
+    config = :persistent_term.get(key)
     parity = :atomics.get(config.parity, 1)
-
-    # Metrics of one event that share tag keys and tag_values share one key and
-    # one lookup, which returns the arrays of every metric in the group.
-    Enum.each(config.groups, fn {gid, tags, tag_values, specs} ->
-      tuple = tag_tuple(tags, tag_values, metadata)
-
-      case :ets.lookup(config.series, {gid, tuple}) do
-        [{_, entries}] -> record(specs, entries, measurements, metadata, parity, config.last)
-        [] -> miss(gid, tuple, specs, measurements, metadata, parity, config)
-      end
-    end)
+    groups(config.groups, measurements, metadata, parity, config)
   catch
-    kind, reason -> send(config.flusher, {:handler_error, kind, reason})
+    kind, reason -> send(:persistent_term.get(key).flusher, {:handler_error, kind, reason})
+  end
+
+  defp groups([], _m, _md, _p, _config), do: :ok
+
+  defp groups([{gid, tags, tag_values, specs, ops} | rest], m, md, p, config) do
+    tuple = tag_tuple(tags, tag_values, md)
+
+    case :ets.lookup(config.series, {gid, tuple}) do
+      [{_, entries}] -> rec(ops, 0, entries, m, md, p, config.last)
+      [] -> miss(gid, tuple, specs, ops, m, md, p, config)
+    end
+
+    groups(rest, m, md, p, config)
+  end
+
+  # Per metric: {kind, keep, measurement key or function (:one for counters),
+  # half size, histogram}. Built once at attach, so the handler matches tuples
+  # instead of reading structs.
+  def ops(specs) do
+    Enum.map(specs, fn s ->
+      get = if s.kind == :counter, do: :one, else: s.key || s.metric.measurement
+      {s.kind, s.keep, get, s.half, s.histogram}
+    end)
+  end
+
+  defp rec([], _i, _entries, _m, _md, _p, _last), do: :ok
+
+  defp rec([{kind, keep, get, half, hist} | ops], i, entries, m, md, p, last) do
+    if keep == nil or keep?(keep, md, m) do
+      case get(get, m, md) do
+        nil ->
+          :ok
+
+        v ->
+          {refs, all} = elem(entries, i)
+          put(kind, refs, v, p * half, p * 2, hist, last)
+          if all, do: put(kind, all, v, p * half, p * 2, hist, last)
+      end
+    end
+
+    rec(ops, i + 1, entries, m, md, p, last)
+  end
+
+  defp get(:one, _m, _md), do: 1
+  defp get(key, m, _md) when is_atom(key), do: Map.get(m, key)
+  defp get(fun, m, _md) when is_function(fun, 1), do: fun.(m)
+  defp get(fun, m, md), do: fun.(m, md)
+
+  defp put(_kind, nil, _v, _base, _mm, _hist, _last), do: :ok
+  defp put(:counter, {c, _, _, _}, _v, base, _, _, _), do: :counters.add(c, base + 1, 1)
+
+  defp put(:last_value, {c, _, scale, id}, v, base, _, _, last) do
+    :counters.add(c, base + 1, 1)
+    :counters.add(c, base + 2, scaled(v, scale))
+    :ets.insert(last, {id, v})
+  end
+
+  defp put(:sum, {c, _, scale, _}, v, base, _, _, _) do
+    :counters.add(c, base + 1, 1)
+    :counters.add(c, base + 2, scaled(v, scale))
+  end
+
+  defp put(:summary, {c, a, scale, _}, v, base, mm, _, _) do
+    s = scaled(v, scale)
+    :counters.add(c, base + 1, 1)
+    :counters.add(c, base + 2, s)
+    min_max(a, mm, s)
+  end
+
+  defp put(:distribution, {c, a, scale, _}, v, base, mm, hist, _) do
+    s = scaled(v, scale)
+    :counters.add(c, base + 1, 1)
+    :counters.add(c, base + 2, s)
+    min_max(a, mm, s)
+    :counters.add(c, base + 3 + bucket(hist, v), 1)
   end
 
   # A group whose metrics are all at their cap folds new keys into "other"
   # without a call to the Flusher.
-  defp miss(gid, tuple, specs, measurements, metadata, parity, config) do
+  defp miss(gid, tuple, specs, ops, m, md, p, config) do
     case :ets.lookup(config.series, {:full, gid}) do
       [{_, entries}] ->
-        record(specs, entries, measurements, metadata, parity, config.last)
+        rec(ops, 0, entries, m, md, p, config.last)
 
       [] ->
-        scales = Enum.map(specs, &(&1 |> value(measurements, metadata) |> scale()))
-
-        GenServer.cast(
-          config.flusher,
-          {:register, gid, tuple, scales, router(hd(specs), metadata)}
-        )
+        scales = Enum.map(ops, fn {_, _, get, _, _} -> scale(get(get, m, md)) end)
+        GenServer.cast(config.flusher, {:register, gid, tuple, scales, router(hd(specs), md)})
     end
   end
 
@@ -147,68 +217,20 @@ defmodule Lookback.Recorder do
     |> Enum.map(fn {{tags, tag_values}, specs} -> {tags, tag_values, specs} end)
   end
 
-  defp record(specs, entries, measurements, metadata, parity, last),
-    do: record(specs, 0, entries, measurements, metadata, parity, last)
-
-  defp record([], _i, _entries, _measurements, _metadata, _parity, _last), do: :ok
-
-  defp record([spec | specs], i, entries, measurements, metadata, parity, last) do
-    with true <- keep?(spec.keep, metadata, measurements),
-         v when v != nil <- value(spec, measurements, metadata) do
-      {refs, all} = elem(entries, i)
-      add(spec, refs, v, parity, last)
-      if all, do: add(spec, all, v, parity, last)
-    end
-
-    record(specs, i + 1, entries, measurements, metadata, parity, last)
-  end
-
-  defp keep?(nil, _metadata, _measurements), do: true
   defp keep?(keep, metadata, _measurements) when is_function(keep, 1), do: keep.(metadata)
   defp keep?(keep, metadata, measurements), do: keep.(metadata, measurements)
 
-  defp value(%{kind: :counter}, _measurements, _metadata), do: 1
-
-  defp value(%{key: nil, metric: %{measurement: fun}}, m, _md) when is_function(fun, 1),
-    do: fun.(m)
-
-  defp value(%{key: nil, metric: %{measurement: fun}}, m, md) when is_function(fun, 2),
-    do: fun.(m, md)
-
-  defp value(%{key: key}, measurements, _metadata), do: Map.get(measurements, key)
-
   defp tag_tuple([], _tag_values, _metadata), do: {}
+  defp tag_tuple([tag], :identity, metadata), do: {Map.get(metadata, tag)}
+  defp tag_tuple(tags, :identity, metadata), do: tag_tuple(tags, & &1, metadata)
 
   defp tag_tuple(tags, tag_values, metadata) do
     values = tag_values.(metadata)
     tags |> Enum.map(&Map.get(values, &1)) |> List.to_tuple()
   end
 
-  # nil: the series could not be created; it is retried next minute.
-  defp add(_spec, nil, _v, _parity, _last), do: :ok
-
-  defp add(spec, {counters, atomics, scale, id}, v, parity, last) do
-    count(spec, counters, atomics, scale, parity, v)
-    if spec.kind == :last_value, do: :ets.insert(last, {id, v})
-  end
-
   defp router(%{route?: true}, %{conn: %{private: %{phoenix_router: router}}}), do: router
   defp router(_spec, _metadata), do: nil
-
-  defp count(spec, counters, atomics, scale, parity, v) do
-    base = parity * spec.half
-    :counters.add(counters, base + 1, 1)
-
-    if spec.kind != :counter do
-      s = scaled(v, scale)
-      :counters.add(counters, base + 2, s)
-
-      if spec.kind in [:summary, :distribution] do
-        min_max(atomics, parity * 2, s)
-        if spec.histogram, do: :counters.add(counters, base + 3 + bucket(spec.histogram, v), 1)
-      end
-    end
-  end
 
   defp scaled(v, 1) when is_integer(v), do: v
   defp scaled(v, scale), do: round(v * scale)

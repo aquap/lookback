@@ -15,8 +15,15 @@ defmodule Lookback.Bucket do
   def take(spec, {counters, atomics, scale, _id}, half, last) do
     size = Recorder.half_size(spec)
     base = half * size
-    slots = for i <- 1..size, do: take_slot(counters, base + i)
-    [count, sum | hist] = slots
+
+    # An add raises count first, so a half whose count reads 0 holds nothing
+    # yet; anything added after this read is kept for the next one.
+    [count, sum | hist] =
+      case take_slot(counters, base + 1) do
+        0 -> [0, 0]
+        count -> [count | for(i <- 2..size, do: take_slot(counters, base + i))]
+      end
+
     {min_s, max_s} = Recorder.sentinels()
     min = :atomics.exchange(atomics, half * 2 + 1, min_s)
     max = :atomics.exchange(atomics, half * 2 + 2, max_s)
@@ -28,7 +35,7 @@ defmodule Lookback.Bucket do
       min: if(min != min_s, do: unit.(min)),
       max: if(max != max_s, do: unit.(max)),
       last: if(spec.kind == :last_value, do: last && last * spec.ratio),
-      hist: if(spec.histogram, do: List.to_tuple(hist)),
+      hist: if(spec.histogram && hist != [], do: List.to_tuple(hist)),
       coverage: 1
     }
   end
@@ -83,7 +90,7 @@ defmodule Lookback.Bucket do
   defp merge_hist(a, nil), do: a
 
   defp merge_hist(a, b) do
-    a |> Tuple.to_list() |> Enum.zip_with(Tuple.to_list(b), &+/2) |> List.to_tuple()
+    :lists.zipwith(&+/2, Tuple.to_list(a), Tuple.to_list(b)) |> List.to_tuple()
   end
 
   @doc """
@@ -101,33 +108,39 @@ defmodule Lookback.Bucket do
 
   defp fields(b, :distribution, histogram) do
     quantiles =
-      Map.new(@quantiles, fn {name, q} ->
-        {name, pick(quantile(b.hist, q, histogram), b.q && b.q[name], &max/2)}
-      end)
+      b.hist
+      |> quantiles(histogram)
+      |> Map.merge(b.q || %{}, fn _name, x, y -> pick(x, y, &max/2) end)
 
     Map.merge(fields(b, :summary, histogram), quantiles)
   end
 
-  @doc "The q-quantile of a histogram, as the midpoint estimate of its bucket."
-  def quantile(nil, _q, _histogram), do: nil
+  @doc """
+  The quantiles of a histogram in one pass, each as the midpoint estimate of
+  its bucket: `%{p50: v, ...}`, or nil values for an empty histogram.
+  """
+  def quantiles(nil, _histogram), do: Map.new(@quantiles, fn {name, _} -> {name, nil} end)
 
-  def quantile(hist, q, {min, gamma, _buckets}) do
+  def quantiles(hist, {min, gamma, _buckets}) do
     counts = Tuple.to_list(hist)
 
     case Enum.sum(counts) do
       0 ->
-        nil
+        quantiles(nil, nil)
 
       total ->
-        rank = q * total
-
-        i =
-          counts
-          |> Enum.scan(&+/2)
-          |> Enum.find_index(&(&1 >= rank))
-
-        2 * gamma ** i / (gamma + 1) * min
+        ranks = for {name, q} <- @quantiles, do: {name, q * total}
+        walk(counts, 0, 0, ranks, %{}, &(2 * gamma ** &1 / (gamma + 1) * min))
     end
+  end
+
+  defp walk(_counts, _i, _acc, [], found, _value), do: found
+
+  defp walk([c | counts], i, acc, ranks, found, value) do
+    acc = acc + c
+    {hit, ranks} = Enum.split_while(ranks, fn {_, rank} -> acc >= rank end)
+    found = Enum.reduce(hit, found, fn {name, _}, found -> Map.put(found, name, value.(i)) end)
+    walk(counts, i + 1, acc, ranks, found, value)
   end
 
   @doc "For a last_value series, folds a minute's last value into min and max."
