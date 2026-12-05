@@ -23,6 +23,11 @@ defmodule Lookback.EventsTest do
 
   defp kinds, do: Lookback.events(0, System.os_time(:second) + 1) |> Enum.map(&elem(&1, 1))
 
+  test "the log is readable by its owner only", %{tmp_dir: dir} do
+    assert {:ok, [], 0} = Events.open(dir)
+    assert Bitwise.band(File.stat!(Events.path(dir)).mode, 0o777) == 0o600
+  end
+
   test "boots are recorded as boot, then restart while the code is unchanged", %{tmp_dir: dir} do
     start(dir)
     assert kinds() == [:boot]

@@ -47,7 +47,9 @@ defmodule Lookback.Events do
         {:error, {:unknown_version, version}}
 
       _absent_or_unversioned ->
-        with :ok <- File.write(path, <<@magic, @version::little-16>>), do: {:ok, [], 0}
+        with :ok <- File.write(path, <<@magic, @version::little-16>>),
+             :ok <- File.chmod(path, 0o600),
+             do: {:ok, [], 0}
     end
   end
 
