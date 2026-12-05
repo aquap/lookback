@@ -68,4 +68,32 @@ defmodule Lookback.AcceptanceTest do
     assert %{cols: %{p50: p50}} = Enum.find(day.series, &(&1.label == "all"))
     assert length(p50) == 144
   end
+
+  test "a range view redraws when a minute closes; a zoomed view does not" do
+    path = "/dashboard/lookback?nav=phoenix&range=1h"
+    minute = div(System.os_time(:second), 60) * 60
+    # Opens `minute`; the first request registers the series, the second is recorded.
+    Lookback.Flusher.tick(Lookback, at: minute)
+    get(build_conn(), path)
+    :sys.get_state(Lookback.Flusher.name(Lookback))
+    get(build_conn(), path)
+
+    {:ok, view, _html} = live(build_conn(), path)
+    assert_push_event view, "lookback:data", %{id: @chart}
+
+    send(view.pid, :refresh)
+    refute_push_event view, "lookback:data", %{id: @chart}, 50
+
+    next = minute + 60
+    Lookback.Flusher.tick(Lookback, at: next)
+    send(view.pid, :refresh)
+    assert_push_event view, "lookback:data", %{id: @chart} = live
+    assert Enum.any?(live.series, &Enum.any?(&1.cols.p50, fn v -> v != nil end))
+
+    render_hook(view, "lookback:zoom", %{"from" => next - 600, "to" => next})
+    assert_push_event view, "lookback:data", %{id: @chart}
+    Lookback.Flusher.tick(Lookback, at: next + 60)
+    send(view.pid, :refresh)
+    refute_push_event view, "lookback:data", %{id: @chart}, 50
+  end
 end

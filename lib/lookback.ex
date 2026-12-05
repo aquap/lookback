@@ -116,6 +116,17 @@ defmodule Lookback do
   end
 
   @doc false
+  # The last minute the Flusher closed, or nil before the first close.
+  def closed(name \\ __MODULE__) do
+    case :ets.lookup(table(name), :closed) do
+      [{_, minute}] -> minute
+      [] -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  @doc false
   def table(name, suffix \\ :meta) do
     :"#{name |> inspect() |> Macro.underscore() |> String.replace("/", "_")}_#{suffix}"
   end

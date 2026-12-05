@@ -67,6 +67,7 @@ defmodule Lookback.Page do
       assign(socket,
         range: range,
         group: group,
+        zoom: nil,
         warnings: Lookback.warnings(socket.assigns.lookback)
       )
 
@@ -77,17 +78,32 @@ defmodule Lookback.Page do
   @impl true
   def handle_info(:load, socket) do
     now = System.os_time(:second)
+    closed = Lookback.closed(socket.assigns.lookback)
+    socket = assign(socket, closed: closed)
     {:noreply, push_charts(socket, now - Map.new(@ranges)[socket.assigns.range], now, now)}
   end
 
+  # A range view ending now is redrawn when the Flusher has closed another
+  # minute; a zoomed view stays as it is.
+  @impl true
+  def handle_refresh(%{assigns: %{zoom: nil}} = socket) do
+    if connected?(socket) and Lookback.closed(socket.assigns.lookback) != socket.assigns[:closed],
+      do: send(self(), :load)
+
+    {:noreply, socket}
+  end
+
+  def handle_refresh(socket), do: {:noreply, socket}
+
   @impl true
   def handle_event("lookback:zoom", %{"from" => from, "to" => to}, socket) when from < to do
+    socket = assign(socket, zoom: {from, to})
     {:noreply, push_charts(socket, from, to, System.os_time(:second))}
   end
 
   def handle_event("lookback:reset", _params, socket) do
     send(self(), :load)
-    {:noreply, socket}
+    {:noreply, assign(socket, zoom: nil)}
   end
 
   defp push_charts(%{assigns: %{group: {_, metrics}}} = socket, from, to, now) do

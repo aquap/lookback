@@ -525,6 +525,7 @@ defmodule Lookback.Flusher do
     end
 
     Enum.each(state.disabled, &forget(state, &1))
+    :ets.insert(state.meta, {:closed, minute})
     check_migrations(%{state | series: Map.new(series), pending: nil, disabled: []}, minute)
   end
 
