@@ -1,8 +1,5 @@
 defmodule Lookback.SecurityTest do
-  # Hostile input from telemetry metadata, the public API and the page's own
-  # events. Tests tagged :open_finding state the behaviour wanted for a finding
-  # that is not fixed yet; they fail today and are excluded by default.
-  # Run them with: mix test --only open_finding
+  # Hostile input from telemetry metadata, the public API and the page's own events.
   use ExUnit.Case
 
   import ExUnit.CaptureLog
@@ -49,7 +46,7 @@ defmodule Lookback.SecurityTest do
     Enum.count(:persistent_term.get(), &match?({{Lookback.Recorder, _, {_, _}}, _}, &1))
   end
 
-  describe "defences that hold" do
+  describe "paths, the page and the host" do
     test "a tag value never reaches a file path", %{tmp_dir: dir} do
       start(dir, [counter("test.op.count", tags: [:t])])
 
@@ -141,10 +138,8 @@ defmodule Lookback.SecurityTest do
     end
   end
 
-  describe "open findings" do
-    @describetag :open_finding
-
-    test "1: the series caps hold across restarts", %{tmp_dir: dir} do
+  describe "series caps" do
+    test "hold across restarts", %{tmp_dir: dir} do
       metrics = [counter("test.op.count", tags: [:user])]
 
       capture_log(fn ->
@@ -155,11 +150,38 @@ defmodule Lookback.SecurityTest do
         end
       end)
 
-      # Three series and "other"; today each boot adds three more files.
       assert length(Path.wildcard(Path.join(dir, "lookback/series/*.lkb"))) == 4
+      start(dir, metrics, max_series_per_metric: 3)
+      # A value stored by an earlier boot keeps its series.
+      event(%{user: "1-2"})
+
+      assert %{"user" => "1-2"} in Enum.map(
+               :sys.get_state(flusher()).series,
+               &elem(&1, 1).header.tags
+             )
     end
 
-    test "2: route values outside the router do not each keep a handler key", %{tmp_dir: dir} do
+    test "a value unwritten for longer than the longest tier frees its slot", %{tmp_dir: dir} do
+      metrics = [counter("test.op.count", tags: [:user])]
+      start(dir, metrics, max_series_per_metric: 1)
+      event(%{user: "gone"})
+      stop_supervised!(TestApp.Telemetry)
+
+      now = System.os_time(:second)
+      [file] = Path.wildcard(Path.join(dir, "lookback/series/*.lkb"))
+      File.touch!(file, now - 401 * 86_400)
+
+      start(dir, metrics, max_series_per_metric: 1)
+      Flusher.tick(Lookback, at: div(now, 60) * 60)
+      event(%{user: "new"})
+
+      refute File.exists?(file)
+      assert [%{tags: %{"user" => "new"}}] = Lookback.headers()
+    end
+  end
+
+  describe "tag values" do
+    test "route values outside the router share one handler key", %{tmp_dir: dir} do
       start(dir, [counter("test.op.count", tags: [:route])])
       conn = %{private: %{phoenix_router: TestApp.Router}}
       before = handler_keys()
@@ -172,52 +194,95 @@ defmodule Lookback.SecurityTest do
       end)
 
       assert [%{tags: %{"route" => "unmatched"}}] = Lookback.headers()
-      assert handler_keys() - before < 10
+      assert handler_keys() - before == 1
     end
 
-    test "3a: a tag value that is not a string does not stop the Flusher", %{tmp_dir: dir} do
+    test "a term that is not an atom, number or binary is recorded as invalid", %{tmp_dir: dir} do
       start(dir, [counter("test.op.count", tags: [:t])])
       pid = flusher()
-      capture_log(fn -> event(%{t: {:error, :timeout}}) end)
+      before = handler_keys()
+      for t <- [{:error, :timeout}, %{a: 1}, self(), [1, 2]], do: event(%{t: t})
+
       assert flusher() == pid
+      assert [%{tags: %{"t" => "invalid"}}] = Lookback.headers()
+      assert handler_keys() - before == 1
     end
 
-    test "3b: a tag value too long for the header does not stop the Flusher", %{tmp_dir: dir} do
+    test "a long value is cut to 200 bytes, and its variants share one key", %{tmp_dir: dir} do
       start(dir, [counter("test.op.count", tags: [:t])])
       pid = flusher()
-      capture_log(fn -> event(%{t: String.duplicate("a", 5_000)}) end)
+      before = handler_keys()
+      for i <- 1..100, do: event(%{t: String.duplicate("a", 5_000) <> "#{i}"})
+
       assert flusher() == pid
+      assert [%{tags: %{"t" => t}}] = Lookback.headers()
+      assert t == String.duplicate("a", 200)
+      assert handler_keys() - before == 1
     end
 
-    test "4: a tag value that is not UTF-8 does not break the page", %{tmp_dir: dir} do
+    test "a value that is not UTF-8 reaches the page as valid text", %{tmp_dir: dir} do
       start(dir, [summary("test.op.duration", tags: [:t])])
-      record([<<255, 254, 1>>])
+      record([<<255, 254, 1>>, String.duplicate("é", 150)])
       {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?range=1h")
       assert_push_event view, "lookback:data", payload
-      # The websocket serialiser raises on this payload and the page never loads.
-      assert {:ok, _} = Jason.encode(payload)
-    end
 
-    test "5a: a mark with large data does not hide later events", %{tmp_dir: dir} do
+      assert {:ok, _} = Jason.encode(payload)
+      assert Enum.all?(payload.series, &(String.valid?(&1.label) and byte_size(&1.label) <= 202))
+    end
+  end
+
+  describe "Lookback.mark/3" do
+    test "data too large for a log record is dropped and later events stay readable",
+         %{tmp_dir: dir} do
       start(dir, [counter("test.op.count")])
       Lookback.mark("before")
-      Lookback.mark("large", %{notes: String.duplicate("x", 70_000)})
+
+      log =
+        capture_log(fn ->
+          Lookback.mark("large", %{notes: String.duplicate("x", 70_000)})
+          sync()
+        end)
+
       Lookback.mark("after")
       sync()
       stop_supervised!(TestApp.Telemetry)
       start(dir, [counter("test.op.count")])
       sync()
 
-      labels = for {_, :mark, data} <- Lookback.events(0, :infinity), do: data.label
-      assert "after" in labels
+      assert log =~ "data too large"
+
+      assert [%{label: "before"}, %{label: "large"} = large, %{label: "after"}] =
+               for({_, :mark, data} <- Lookback.events(0, :infinity), do: data)
+
+      refute Map.has_key?(large, :notes)
     end
 
-    test "5b: a mark whose label is not a string does not stop the Flusher", %{tmp_dir: dir} do
+    test "a record naming an unknown atom is skipped, not the end of the log", %{tmp_dir: dir} do
+      start(dir, [counter("test.op.count")])
+      Lookback.mark("before")
+      sync()
+      # {1, 5, %{an_atom_nothing_defines: 1}} in the external term format.
+      term =
+        <<131, 104, 3, 97, 1, 97, 5, 116, 0::24, 1, 119, 23, "an_atom_nothing_defines", 97, 1>>
+
+      record = <<byte_size(term)::little-16, term::binary, :erlang.crc32(term)::little-32>>
+      File.write!(Lookback.Events.path(Lookback.config().dir), record, [:append])
+      Lookback.mark("after")
+      sync()
+      stop_supervised!(TestApp.Telemetry)
+      start(dir, [counter("test.op.count")])
+      sync()
+
+      assert ["before", "after"] =
+               for({_, :mark, data} <- Lookback.events(0, :infinity), do: data.label)
+    end
+
+    test "arguments of the wrong type raise in the caller, not in the Flusher", %{tmp_dir: dir} do
       start(dir, [counter("test.op.count")])
       pid = flusher()
-      capture_log(fn -> Lookback.mark({:not, :a, :string}) end)
-      capture_log(fn -> Lookback.mark("label", :not_a_map) end)
-      Process.sleep(50)
+      assert_raise Protocol.UndefinedError, fn -> Lookback.mark({:not, :a, :string}) end
+      assert_raise FunctionClauseError, fn -> Lookback.mark("label", :not_a_map) end
+      sync()
       assert flusher() == pid
     end
   end

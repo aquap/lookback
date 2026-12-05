@@ -11,15 +11,24 @@ defmodule Lookback.Events do
 
   def append(dir, events) do
     iodata =
-      for {at, kind, data} <- events do
-        bin = :erlang.term_to_binary({at, @kinds[kind], data})
+      for event <- events do
+        bin = encode(event)
         <<byte_size(bin)::little-16, bin::binary, :erlang.crc32(bin)::little-32>>
       end
 
     File.write(path(dir), iodata, [:append, :binary])
   end
 
-  @doc "Reads every valid record, stopping at a torn or corrupt tail."
+  defp encode({at, kind, data}), do: :erlang.term_to_binary({at, @kinds[kind], data})
+
+  @doc "Whether an event's record fits the 16-bit length; a longer one would hide every record after it."
+  def fits?(event), do: byte_size(encode(event)) <= 0xFFFF
+
+  @doc """
+  Reads every valid record, stopping at a torn or corrupt tail. A record that
+  is intact but cannot be decoded, such as one naming an atom the running code
+  does not have, is skipped.
+  """
   def read(dir) do
     case File.read(path(dir)) do
       {:ok, bin} -> decode(bin, [])
@@ -28,12 +37,13 @@ defmodule Lookback.Events do
   end
 
   defp decode(<<n::little-16, bin::binary-size(n), crc::little-32, rest::binary>>, acc) do
-    with true <- :erlang.crc32(bin) == crc,
+    with {:crc, true} <- {:crc, :erlang.crc32(bin) == crc},
          {at, kind, data} when is_integer(at) and is_map(data) <- safe(bin),
          {kind, _} <- List.keyfind(@kinds, kind, 1) do
       decode(rest, [{at, kind, data} | acc])
     else
-      _ -> Enum.reverse(acc)
+      {:crc, false} -> Enum.reverse(acc)
+      _ -> decode(rest, acc)
     end
   end
 

@@ -127,7 +127,7 @@ defmodule Lookback.Recorder do
   defp groups([{gid, tags, tag_values, specs, ops} | rest], m, md, p, config) do
     tuple = tag_tuple(tags, tag_values, md)
 
-    case :persistent_term.get({__MODULE__, config.series, {gid, tuple}}, nil) do
+    case series(config, {gid, tuple}) do
       nil -> miss(gid, tuple, specs, ops, m, md, p, config)
       entries -> rec(ops, 0, entries, m, md, p, config.last)
     end
@@ -197,16 +197,69 @@ defmodule Lookback.Recorder do
     :counters.add(c, base + 3 + bucket(hist, v), 1)
   end
 
-  # A group whose metrics are all at their cap folds new keys into "other"
-  # without a call to the Flusher.
-  defp miss(gid, tuple, specs, ops, m, md, p, config) do
-    case :persistent_term.get({__MODULE__, config.series, {:full, gid}}, nil) do
+  # A key that is not registered. Its cleaned form may be: a long, invalid or
+  # unrouted value shares the key of what it is recorded as. A group whose
+  # metrics are all at their cap folds new keys into "other". Neither calls
+  # the Flusher.
+  defp miss(gid, tuple, [spec | _], ops, m, md, p, config) do
+    router = router(spec, md)
+    known = normalise(spec, tuple, router)
+
+    case (known != tuple && series(config, {gid, known})) || series(config, {:full, gid}) do
       nil ->
         scales = Enum.map(ops, fn {_, _, get, _, _} -> scale(get(get, m, md)) end)
-        GenServer.cast(config.flusher, {:register, gid, tuple, scales, router(hd(specs), md)})
+        GenServer.cast(config.flusher, {:register, gid, tuple, scales, router})
 
       entries ->
         rec(ops, 0, entries, m, md, p, config.last)
+    end
+  end
+
+  defp series(config, key), do: :persistent_term.get({__MODULE__, config.series, key}, nil)
+
+  @max_tag 200
+
+  @doc """
+  The tag tuple a series is registered under. Values arrive from telemetry
+  metadata, which can carry request data, so each becomes something safe to
+  store and to show: binaries are cut to #{@max_tag} bytes of valid UTF-8, terms that
+  are not atoms, numbers or binaries become "invalid", and a route outside the
+  router's routes becomes "unmatched". Distinct raw values that clean to the
+  same tuple share one key.
+  """
+  def normalise(spec, tuple, router) do
+    tuple |> Tuple.to_list() |> Enum.map(&clean/1) |> List.to_tuple() |> known_route(spec, router)
+  end
+
+  defp clean(v) when is_atom(v) or is_number(v), do: v
+
+  defp clean(v) when is_binary(v) do
+    if byte_size(v) <= @max_tag and String.valid?(v),
+      do: v,
+      else: v |> binary_slice(0, @max_tag) |> String.replace_invalid("?")
+  end
+
+  defp clean(_term), do: "invalid"
+
+  defp known_route(tuple, %{route?: true, tags: tags}, router) when router != nil do
+    i = Enum.find_index(tags, &(&1 == :route))
+
+    if MapSet.member?(routes(router), elem(tuple, i)),
+      do: tuple,
+      else: put_elem(tuple, i, "unmatched")
+  end
+
+  defp known_route(tuple, _spec, _router), do: tuple
+
+  defp routes(router) do
+    case :persistent_term.get({__MODULE__, :routes, router}, nil) do
+      nil ->
+        routes = router |> Phoenix.Router.routes() |> MapSet.new(& &1.path)
+        :persistent_term.put({__MODULE__, :routes, router}, routes)
+        routes
+
+      routes ->
+        routes
     end
   end
 

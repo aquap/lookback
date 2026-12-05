@@ -264,16 +264,36 @@ defmodule Lookback.Flusher do
 
   @impl true
   def handle_cast({:mark, label, data}, state) do
-    label = label |> to_string() |> binary_slice(0, 200)
-    record_events(state, [{System.os_time(:second), :mark, Map.put(data, :label, label)}])
+    event = {System.os_time(:second), :mark, Map.put(data, :label, label)}
+
+    if Events.fits?(event) do
+      record_events(state, [event])
+    else
+      Logger.warning(
+        "Lookback mark #{inspect(label)}: data too large for the events log, dropped"
+      )
+
+      record_events(state, [put_elem(event, 2, %{label: label})])
+    end
+
     {:noreply, state}
   end
 
-  def handle_cast({:register, gid, tuple, scales, router}, state) do
+  def handle_cast({:register, gid, raw, scales, router}, state) do
+    {_event, _tags, _tv, [spec | _]} = state.groups[gid]
+    cleaned = Recorder.normalise(spec, raw, nil)
+    tuple = Recorder.normalise(spec, raw, router)
+
     if :ets.member(state.series_table, {gid, tuple}) or
-         :ets.member(state.series_table, {:full, gid}),
-       do: {:noreply, state},
-       else: {:noreply, register(state, gid, tuple, scales, router)}
+         :ets.member(state.series_table, {:full, gid}) do
+      {:noreply, state}
+    else
+      if tuple != cleaned,
+        do:
+          warn(state, :unknown_route, %{route: hd(Tuple.to_list(cleaned) -- Tuple.to_list(tuple))})
+
+      {:noreply, register(state, gid, tuple, scales)}
+    end
   end
 
   @impl true
@@ -367,17 +387,17 @@ defmodule Lookback.Flusher do
 
   # Resolves the series of every metric in group `gid` for one tag tuple and
   # stores their arrays under one key for the handler.
-  defp register(state, gid, tuple, scales, router) do
+  defp register(state, gid, tuple, scales) do
     {_event, _tags, _tv, specs} = state.groups[gid]
 
     {entries, state} =
       specs
       |> Enum.zip(scales)
       |> Enum.map_reduce(state, fn {spec, scale}, state ->
-        {refs, state} = series_refs(state, spec, tuple, scale, router)
+        {refs, state} = series_refs(state, spec, tuple, scale)
 
         {all, state} =
-          if spec.all?, do: series_refs(state, spec, {}, scale, nil), else: {{nil, :ok}, state}
+          if spec.all?, do: series_refs(state, spec, {}, scale), else: {{nil, :ok}, state}
 
         {{refs, all}, state}
       end)
@@ -398,41 +418,54 @@ defmodule Lookback.Flusher do
   end
 
   # The arrays for one metric's series: {refs, :ok | :other | :disabled}.
-  defp series_refs(state, spec, tuple, scale, router) do
+  defp series_refs(state, spec, tuple, scale) do
     tags =
       spec.metric.tags
       |> Enum.take(tuple_size(tuple))
       |> Enum.zip(Tuple.to_list(tuple))
       |> Map.new()
 
-    tags = known_route(state, tags, router)
     key = {spec.index, tag_tuple(spec, tags)}
 
     cond do
       Map.has_key?(state.series, key) ->
         {{state.series[key].refs, :ok}, state}
 
-      Enum.count(state.series, fn {_, e} -> e.counted? end) >= state.config.max_series ->
+      # A value that already has a file keeps it, whatever the caps say now.
+      :ets.member(state.meta, {:series, Series.id(spec.metric, tags)}) ->
+        create(state, key, spec, tags, scale)
+
+      length(stored(state)) >= state.config.max_series ->
         overflow(state, spec, tags, scale, :global_cap)
 
       Map.keys(tags) -- @known != [] and
-          metric_count(state, spec.index) >= (spec.cap || state.config.max_series_per_metric) ->
+          metric_count(state, spec) >= (spec.cap || state.config.max_series_per_metric) ->
         overflow(state, spec, tags, scale, :series_cap)
 
       true ->
-        create(state, key, spec, tags, scale, true)
+        create(state, key, spec, tags, scale)
     end
   end
+
+  # The series the caps count: those in the store under a current definition,
+  # without the "other" series. Files outlive the Flusher, so the caps hold
+  # across restarts; a series leaves the count when age_out deletes its file.
+  defp stored(state) do
+    for h <- Lookback.headers(state.config.name),
+        h.definition_hash in state.hashes,
+        not other?(h.tags),
+        do: h
+  end
+
+  defp other?(tags), do: tags != %{} and Enum.all?(tags, fn {_, v} -> v == "other" end)
 
   defp tag_tuple(spec, tags),
     do: spec.metric.tags |> Enum.take(map_size(tags)) |> Enum.map(&tags[&1]) |> List.to_tuple()
 
-  defp metric_count(state, index) do
+  defp metric_count(state, spec) do
+    hash = Series.definition_hash(spec.metric)
     known = Enum.map(@known, &to_string/1)
-
-    Enum.count(state.series, fn {{i, _}, entry} ->
-      i == index and entry.counted? and Map.keys(entry.header.tags) -- known != []
-    end)
+    Enum.count(stored(state), &(&1.definition_hash == hash and Map.keys(&1.tags) -- known != []))
   end
 
   # Folds the metric's new keys into its "other" series.
@@ -446,57 +479,24 @@ defmodule Lookback.Flusher do
         {{entry.refs, :other}, state}
 
       _ ->
-        with {{refs, _}, state} <- create(state, key, spec, other, scale, false),
+        with {{refs, _}, state} <- create(state, key, spec, other, scale),
              do: {{refs, :other}, state}
     end
   end
 
-  defp create(state, key, spec, tags, scale, counted?) do
+  defp create(state, key, spec, tags, scale) do
     case header(state, spec.metric, tags, System.os_time(:second)) do
       {:ok, header} ->
         {counters, atomics} = Recorder.new_arrays(spec)
         refs = {counters, atomics, scale, header.id}
 
-        entry = %{
-          spec: spec,
-          header: header,
-          refs: refs,
-          aggs: nil,
-          last: nil,
-          counted?: counted?
-        }
+        entry = %{spec: spec, header: header, refs: refs, aggs: nil, last: nil}
 
         {{refs, :ok}, put_in(state.series[key], entry)}
 
       {:error, _} ->
         # The handler skips this series until the group key is retried next minute.
         {{nil, :disabled}, state}
-    end
-  end
-
-  # A route tag must be one of the router's routes; anything else is recorded as "unmatched".
-  defp known_route(state, %{route: route} = tags, router) when router != nil do
-    routes = routes(router)
-
-    if MapSet.member?(routes, route) do
-      tags
-    else
-      warn(state, :unknown_route, %{route: route})
-      %{tags | route: "unmatched"}
-    end
-  end
-
-  defp known_route(_state, tags, _router), do: tags
-
-  defp routes(router) do
-    case :persistent_term.get({__MODULE__, router}, nil) do
-      nil ->
-        routes = router |> Phoenix.Router.routes() |> MapSet.new(& &1.path)
-        :persistent_term.put({__MODULE__, router}, routes)
-        routes
-
-      routes ->
-        routes
     end
   end
 
@@ -573,12 +573,13 @@ defmodule Lookback.Flusher do
 
   defp check_migrations(state, _minute), do: state
 
-  # Once a day, deletes files of series whose definition is no longer in the
-  # metrics and which have not been written for longer than their longest tier.
+  # Once a day, deletes the files of series that have not been written for
+  # longer than their longest tier: every row in them is older than any chart
+  # shows. This removes dropped definitions and frees the cap slots of tag
+  # values that have stopped.
   defp age_out(%{config: %{store: {Store.File, _}}} = state, minute)
        when state.aged_on != div(minute, 86_400) do
     for {{:series, id}, header} <- :ets.match_object(state.meta, {{:series, :_}, :_}),
-        header.definition_hash not in state.hashes,
         path = Store.File.path(state.config.dir, id),
         {:ok, %{mtime: mtime}} <- [File.stat(path, time: :posix)],
         minute - mtime > Enum.max(Enum.map(header.tiers, &(&1.step * &1.length))) do

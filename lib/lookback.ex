@@ -138,8 +138,14 @@ defmodule Lookback do
     :"#{name |> inspect() |> Macro.underscore() |> String.replace("/", "_")}_#{suffix}"
   end
 
-  @doc "Records a manual marker, drawn on every chart. Returns `:ok`."
-  def mark(label, data \\ %{}, name \\ __MODULE__) do
+  @doc """
+  Records a manual marker, drawn on every chart. Returns `:ok`.
+
+  `label` is cut to 200 bytes. `data` is a map kept with the marker; it is
+  dropped, with a log line, if the marker would not fit a 64 KB log record.
+  """
+  def mark(label, data \\ %{}, name \\ __MODULE__) when is_map(data) do
+    label = label |> to_string() |> binary_slice(0, 200)
     GenServer.cast(Lookback.Flusher.name(name), {:mark, label, data})
   end
 
