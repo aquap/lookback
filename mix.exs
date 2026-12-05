@@ -30,7 +30,8 @@ defmodule Lookback.MixProject do
       {:bandit, "~> 1.5", only: :test},
       {:lazy_html, "~> 0.1", only: :test},
       {:stream_data, "~> 1.1", only: :test},
-      {:benchee, "~> 1.3", only: :test}
+      {:benchee, "~> 1.3", only: :test},
+      {:tidewave, "~> 0.9", only: :test}
     ]
   end
 end

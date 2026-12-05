@@ -5,6 +5,8 @@ defmodule TestApp.Endpoint do
 
   socket "/live", Phoenix.LiveView.Socket, websocket: [connect_info: [session: @session]]
 
+  plug Tidewave
+
   plug Plug.Parsers,
     parsers: [:urlencoded, :multipart, :json],
     json_decoder: Phoenix.json_library()
