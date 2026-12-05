@@ -78,6 +78,8 @@ All options go in the child spec, for example `{Lookback, path: "/var/lib/lookba
 | `:instance` | none | Distinguishes two instances of one app sharing a `:path` |
 | `:name` | `Lookback` | Registered name, for running more than one Lookback |
 
+A series counts towards the caps while it has had an event within the span of the tier before the coarsest (30 days by default). A tag value that stops for longer gives up its slot to new values. Its file keeps the history and is deleted once it has gone unwritten for its longest tier (400 days by default). Tag values are cut to 200 bytes of valid UTF-8, and values that are not strings, atoms or numbers are recorded as `invalid`.
+
 `Lookback.Metrics` provides `phoenix/0`, `repo/1`, `vm/0` and `default/0` for building a custom list. A per-metric limit goes in the metric's reporter options: `reporter_options: [lookback: [max_series: 100]]`.
 
 In development, shorter tiers save disk:

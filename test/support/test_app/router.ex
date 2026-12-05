@@ -5,6 +5,21 @@ defmodule TestApp.Router do
   pipeline :browser do
     plug :fetch_session
     plug :protect_from_forgery
+    plug :strict_csp
+  end
+
+  # A nonce-only policy, so the browser test fails on any inline script,
+  # inline style or eval the page needs.
+  defp strict_csp(conn, _opts) do
+    nonce = Base.encode64(:crypto.strong_rand_bytes(16))
+
+    conn
+    |> assign(:csp_nonce, nonce)
+    |> put_resp_header(
+      "content-security-policy",
+      "default-src 'self'; script-src 'nonce-#{nonce}'; style-src 'nonce-#{nonce}'; " <>
+        "img-src 'self' data:; font-src 'self' data:"
+    )
   end
 
   scope "/" do
@@ -13,6 +28,7 @@ defmodule TestApp.Router do
     # Install step 3
     live_dashboard "/dashboard",
       metrics: Lookback.Metrics,
+      csp_nonce_assign_key: :csp_nonce,
       metrics_history: {Lookback, :metrics_history, []},
       additional_pages: [lookback: Lookback.Page]
   end

@@ -34,6 +34,7 @@ defmodule Lookback.EventsTest do
   test "a changed fingerprint is a deploy", %{tmp_dir: dir} do
     app_dir = Path.join(dir, "lookback")
     File.mkdir_p!(app_dir)
+    {:ok, [], 0} = Events.open(app_dir)
     :ok = Events.append(app_dir, [{1, :boot, %{fingerprint: "old"}}])
     start(dir)
 
@@ -51,15 +52,40 @@ defmodule Lookback.EventsTest do
     Lookback.mark(String.duplicate("x", 300), %{by: "ops"})
     capture_log(fn -> Flusher.tick(Lookback, at: 100) && Flusher.tick(Lookback, at: 40) end)
 
-    assert [{_, :mark, %{label: label, by: "ops"}}, {_, :warning, %{code: :clock_step}}] =
+    assert [{_, :mark, %{:label => label, "by" => "ops"}}, {_, :warning, %{code: :clock_step}}] =
              Enum.reject(Lookback.events(0, System.os_time(:second) + 1), &(elem(&1, 1) == :boot))
 
     assert byte_size(label) == 200
   end
 
   test "a torn tail is ignored", %{tmp_dir: dir} do
+    {:ok, [], 0} = Events.open(dir)
     :ok = Events.append(dir, [{1, :mark, %{label: "a"}}, {2, :mark, %{label: "b"}}])
     File.write!(Events.path(dir), <<9, 0, 1, 2>>, [:append])
-    assert [{1, :mark, _}, {2, :mark, _}] = Events.read(dir)
+    assert {:ok, [{1, :mark, _}, {2, :mark, _}], 0} = Events.open(dir)
+  end
+
+  test "a log from another format version is left untouched", %{tmp_dir: dir} do
+    app_dir = Path.join(dir, "lookback")
+    File.mkdir_p!(app_dir)
+    newer = <<"LKBE", 2::little-16, "records this version cannot read">>
+    File.write!(Events.path(app_dir), newer)
+
+    log = capture_log(fn -> start(dir) && Lookback.mark("kept in memory") end)
+    :sys.get_state(Flusher.name(Lookback))
+
+    assert log =~ "unknown_version"
+    assert File.read!(Events.path(app_dir)) == newer
+    assert :mark in kinds()
+  end
+
+  test "a log without the header is started afresh", %{tmp_dir: dir} do
+    app_dir = Path.join(dir, "lookback")
+    File.mkdir_p!(app_dir)
+    File.write!(Events.path(app_dir), <<97, 0, 131, 104, 3>>)
+    start(dir)
+
+    assert <<"LKBE", 1::little-16, _::binary>> = File.read!(Events.path(app_dir))
+    assert kinds() == [:boot]
   end
 end

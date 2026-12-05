@@ -53,12 +53,47 @@ defmodule Lookback.BrowserTest do
     assert "all (previous)" in compared["before"]["series"]
   end
 
+  test "markup in tag values and mark labels is drawn as text, under a nonce-only CSP" do
+    import Telemetry.Metrics
+    stop_supervised!(TestApp.Telemetry)
+    metric = summary("test.op.duration", tags: [:t])
+
+    start_supervised!(
+      {TestApp.Telemetry,
+       otp_app: :lookback, ticker: false, host_metrics: false, metrics: [metric]}
+    )
+
+    now = System.os_time(:second)
+    row = fn _t -> %{count: 10, sum: 50.0, min: 1.0, max: 9.0} end
+
+    tags = [
+      ~s|<img src=x onerror="window.injected='tag'">|,
+      ~s|"><script>window.injected='s'</script>|
+    ]
+
+    for t <- tags, do: History.write(Lookback, metric, %{t: t}, 60, (now - 3_000)..now, row)
+    Lookback.mark(~s|<img src=x onerror="window.injected='mark'">|)
+    :sys.get_state(Lookback.Flusher.name(Lookback))
+
+    script = Path.expand("browser/inject.js", __DIR__)
+    {out, 0} = System.cmd("node", [script, "http://localhost:4123/dashboard/lookback?range=1h"])
+    result = Jason.decode!(out)
+
+    assert result["policy"] =~ "script-src 'nonce-"
+    assert result["violations"] == []
+    assert result["errors"] == []
+    assert result["injected"] == nil
+    assert result["elements"] == 0
+    for t <- tags, do: assert(result["text"] =~ t)
+  end
+
   test "table rows highlight and isolate lines, markers explain and centre, double-click steps back",
        %{tmp_dir: dir} do
     now = System.os_time(:second)
     deploy = now - 3 * @day
     stop_supervised!(TestApp.Telemetry)
     File.mkdir_p!(Path.join(dir, "lookback"))
+    {:ok, [], 0} = Lookback.Events.open(Path.join(dir, "lookback"))
     Lookback.Events.append(Path.join(dir, "lookback"), [{deploy, :deploy, %{vsn: "1.2.0"}}])
 
     start_supervised!(
