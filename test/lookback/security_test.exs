@@ -189,7 +189,7 @@ defmodule Lookback.SecurityTest do
       assert flusher() == pid
     end
 
-    test "3c: a tag value that is not UTF-8 does not break the page", %{tmp_dir: dir} do
+    test "4: a tag value that is not UTF-8 does not break the page", %{tmp_dir: dir} do
       start(dir, [summary("test.op.duration", tags: [:t])])
       record([<<255, 254, 1>>])
       {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?range=1h")
@@ -198,7 +198,7 @@ defmodule Lookback.SecurityTest do
       assert {:ok, _} = Jason.encode(payload)
     end
 
-    test "4a: a mark with large data does not hide later events", %{tmp_dir: dir} do
+    test "5a: a mark with large data does not hide later events", %{tmp_dir: dir} do
       start(dir, [counter("test.op.count")])
       Lookback.mark("before")
       Lookback.mark("large", %{notes: String.duplicate("x", 70_000)})
@@ -212,7 +212,7 @@ defmodule Lookback.SecurityTest do
       assert "after" in labels
     end
 
-    test "4b: a mark whose label is not a string does not stop the Flusher", %{tmp_dir: dir} do
+    test "5b: a mark whose label is not a string does not stop the Flusher", %{tmp_dir: dir} do
       start(dir, [counter("test.op.count")])
       pid = flusher()
       capture_log(fn -> Lookback.mark({:not, :a, :string}) end)
