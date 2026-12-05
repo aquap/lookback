@@ -5,8 +5,6 @@ defmodule Lookback.Chart do
   # Each display bucket is sent as a low and a high value, so spikes and troughs
   # both survive; when a bucket holds one row it is sent as one point.
 
-  alias Lookback.Store
-
   @buckets 500
 
   @columns %{
@@ -29,7 +27,7 @@ defmodule Lookback.Chart do
   `:tier_from` picks the tier as if the window started there, so a compared
   window and the current one share a tier and bucket grid.
   """
-  def payload(dir, headers, from, to, now, opts \\ []) do
+  def payload(config, headers, from, to, now, opts \\ []) do
     [first | _] = headers
     step = tier(first.tiers, Keyword.get(opts, :tier_from, from), now)
     width = step * max(1, ceil((to - from) / step / @buckets))
@@ -39,8 +37,8 @@ defmodule Lookback.Chart do
     series =
       for h <- headers do
         groups =
-          dir
-          |> Store.File.range(h, step, from, to)
+          config
+          |> Lookback.store(:range, [h, step, from, to])
           |> Enum.chunk_by(fn {t, _} -> div(t - from, width) end)
           |> Enum.map(fn group -> for {_t, row} <- group, row, do: row end)
 

@@ -89,6 +89,17 @@ defmodule Lookback.Flusher do
     {:ok, state, {:continue, :open}}
   end
 
+  # Test runs keep rows in memory: `mix test` has Mix loaded with env :test,
+  # and a release does not include Mix at all.
+  defp store(opts) do
+    case Keyword.get_lazy(opts, :store, fn -> if mix_test?(), do: :memory, else: :file end) do
+      :memory -> {Store.Memory, Lookback.table(opts[:name], :store)}
+      :file -> {Store.File, nil}
+    end
+  end
+
+  defp mix_test?, do: Code.ensure_loaded?(Mix) and apply(Mix, :env, []) == :test
+
   defp config(opts) do
     otp_app = Keyword.fetch!(opts, :otp_app)
     root = Keyword.get_lazy(opts, :path, fn -> :filename.basedir(:user_data, "lookback") end)
@@ -98,6 +109,7 @@ defmodule Lookback.Flusher do
       name: Keyword.fetch!(opts, :name),
       otp_app: otp_app,
       dir: Path.join(root, app_dir),
+      store: store(opts),
       metrics:
         Keyword.get_lazy(opts, :metrics, fn -> Lookback.Metrics.default(otp_app) end) ++
           if(opts[:host_metrics], do: Lookback.Host.metrics(), else: []),
@@ -138,6 +150,11 @@ defmodule Lookback.Flusher do
   end
 
   @impl true
+  def handle_continue(:open, %{config: %{store: {Store.Memory, table}}} = state) do
+    Store.Memory.new(table)
+    open(state, [])
+  end
+
   def handle_continue(:open, state) do
     dir = state.config.dir
 
@@ -147,13 +164,17 @@ defmodule Lookback.Flusher do
     end
 
     if ephemeral?(dir), do: warn(state, :ephemeral_path, %{path: dir})
-    if state.no_os_mon, do: warn(state, :no_os_mon, %{})
 
     for {:ok, header} <- Store.File.headers(dir) do
       :ets.insert(state.meta, {{:series, header.id}, header})
     end
 
-    log = Events.read(dir)
+    open(state, Events.read(dir))
+  end
+
+  defp open(state, log) do
+    if state.no_os_mon, do: warn(state, :no_os_mon, %{})
+
     Enum.each(log, &insert_event(state, &1))
     app = state.config.otp_app
     vsn = to_string(Application.spec(app, :vsn))
@@ -167,7 +188,7 @@ defmodule Lookback.Flusher do
   end
 
   defp record_events(state, events) do
-    Events.append(state.config.dir, events)
+    if match?({Store.File, _}, state.config.store), do: Events.append(state.config.dir, events)
 
     for {_at, kind, data} = event <- events do
       insert_event(state, event)
@@ -234,7 +255,7 @@ defmodule Lookback.Flusher do
       end)
       |> case do
         {:error, _} = error -> error
-        rows -> Store.File.put(state.config.dir, rows)
+        rows -> store(state.config, :put, [rows])
       end
 
     {:reply, reply, state}
@@ -312,6 +333,8 @@ defmodule Lookback.Flusher do
     # Each erase runs a global GC scan: ~0.15 ms per key, measured.
     for {key} <- :ets.tab2list(state.series_table), do: forget(state, key)
   end
+
+  defp store(config, fun, args), do: Lookback.store(config, fun, args)
 
   defp forget(state, key) do
     :ets.delete(state.series_table, key)
@@ -486,7 +509,7 @@ defmodule Lookback.Flusher do
       [] ->
         header = Series.header(metric, tags, state.config.tiers, now)
 
-        case Store.File.create(state.config.dir, header) do
+        case store(state.config, :create, [header]) do
           :ok ->
             if Enum.any?(
                  Lookback.headers(state.config.name),
@@ -513,7 +536,7 @@ defmodule Lookback.Flusher do
 
     rows = List.flatten(rows)
 
-    case Store.File.put(state.config.dir, rows) do
+    case store(state.config, :put, [rows]) do
       :ok when rows != [] ->
         Warnings.clear(state.meta, :storage_unwritable)
 
@@ -600,7 +623,7 @@ defmodule Lookback.Flusher do
       start = div(minute, step) * step
 
       agg =
-        for {_t, row} <- Store.File.range(state.config.dir, header, fine, start, minute + 60),
+        for {_t, row} <- store(state.config, :range, [header, fine, start, minute + 60]),
             row,
             reduce: nil do
           agg -> Bucket.merge(agg, Bucket.from_row(row, spec.kind))

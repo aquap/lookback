@@ -11,7 +11,14 @@ defmodule Lookback.CapsTest do
   defp start(dir, metrics, opts \\ []) do
     start_supervised!(
       {Lookback,
-       [otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: metrics] ++
+       [
+         otp_app: :lookback,
+         store: :file,
+         host_metrics: false,
+         path: dir,
+         ticker: false,
+         metrics: metrics
+       ] ++
          opts}
     )
   end

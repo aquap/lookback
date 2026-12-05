@@ -53,6 +53,7 @@ defmodule Lookback.PerfTest do
       Lookback,
       # The benches size the series count themselves.
       otp_app: :lookback,
+      store: :file,
       host_metrics: false,
       path: dir,
       ticker: false,
@@ -171,7 +172,9 @@ defmodule Lookback.PerfTest do
                 do:
                   h
                   |> List.wrap()
-                  |> then(&Lookback.Chart.payload(dir, &1, now - 396 * 86_400, now, now))
+                  |> then(
+                    &Lookback.Chart.payload(Lookback.config(), &1, now - 396 * 86_400, now, now)
+                  )
                   |> Jason.encode!()
           end)
 

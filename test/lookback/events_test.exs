@@ -9,7 +9,13 @@ defmodule Lookback.EventsTest do
 
   defp start(dir) do
     start_supervised!(
-      {Lookback, otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: []}
+      {Lookback,
+       otp_app: :lookback,
+       store: :file,
+       host_metrics: false,
+       path: dir,
+       ticker: false,
+       metrics: []}
     )
 
     :sys.get_state(Flusher.name(Lookback))

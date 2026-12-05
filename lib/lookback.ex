@@ -74,7 +74,7 @@ defmodule Lookback do
   def metrics_history(metric, name \\ __MODULE__) do
     now = System.os_time(:second)
     from = div(now, 60) * 60 - 3_600
-    %{dir: dir} = config(name)
+    config = config(name)
     name_strings = Lookback.Series.name(metric)
     tag_keys = Enum.map(metric.tags, &to_string/1) |> Enum.sort()
 
@@ -82,7 +82,7 @@ defmodule Lookback do
         h.name == name_strings,
         h.tags |> Map.keys() |> Enum.sort() == tag_keys,
         column = history_column(Lookback.Series.kind(metric), h.kind),
-        {t, row} <- Lookback.Store.File.range(dir, h, 60, from, now),
+        {t, row} <- store(config, :range, [h, 60, from, now]),
         v = row && history_value(column, row),
         v != nil do
       %{label: history_label(metric.tags, h.tags), measurement: v, time: t * 1_000_000}
@@ -114,6 +114,13 @@ defmodule Lookback do
   rescue
     ArgumentError -> []
   end
+
+  @doc false
+  # Calls the configured store: Store.File takes the directory, Store.Memory its table.
+  def store(%{store: {Lookback.Store.File, _}, dir: dir}, fun, args),
+    do: apply(Lookback.Store.File, fun, [dir | args])
+
+  def store(%{store: {module, table}}, fun, args), do: apply(module, fun, [table | args])
 
   @doc false
   # The last minute the Flusher closed, or nil before the first close.

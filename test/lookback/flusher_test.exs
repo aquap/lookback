@@ -18,7 +18,12 @@ defmodule Lookback.FlusherTest do
   setup %{tmp_dir: dir} do
     start_supervised!(
       {Lookback,
-       otp_app: :lookback, host_metrics: false, path: dir, ticker: false, metrics: @metrics}
+       otp_app: :lookback,
+       store: :file,
+       host_metrics: false,
+       path: dir,
+       ticker: false,
+       metrics: @metrics}
     )
 
     %{dir: Path.join(dir, "lookback")}
@@ -138,7 +143,12 @@ defmodule Lookback.FlusherTest do
 
     start_supervised!(
       {Lookback,
-       otp_app: :lookback, host_metrics: false, path: tmp, ticker: false, metrics: @metrics}
+       otp_app: :lookback,
+       store: :file,
+       host_metrics: false,
+       path: tmp,
+       ticker: false,
+       metrics: @metrics}
     )
 
     # Its first event registers the series again and is dropped.

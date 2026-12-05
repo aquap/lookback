@@ -19,7 +19,8 @@ defmodule Lookback.WarningsTest do
   defp start(opts) do
     start_supervised!(
       {Lookback,
-       [otp_app: :lookback, host_metrics: false, ticker: false, metrics: @metrics] ++ opts}
+       [otp_app: :lookback, store: :file, host_metrics: false, ticker: false, metrics: @metrics] ++
+         opts}
     )
 
     :sys.get_state(Flusher.name(Lookback))
@@ -86,7 +87,12 @@ defmodule Lookback.WarningsTest do
 
     start_supervised!(
       {Lookback,
-       otp_app: :lookback, host_metrics: false, ticker: false, metrics: [metric], path: dir}
+       otp_app: :lookback,
+       store: :file,
+       host_metrics: false,
+       ticker: false,
+       metrics: [metric],
+       path: dir}
     )
 
     capture_log(fn ->

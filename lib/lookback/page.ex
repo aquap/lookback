@@ -148,20 +148,22 @@ defmodule Lookback.Page do
   defp push_charts(socket, _from, _to, _now), do: socket
 
   defp payload(socket, series, from, to, now) do
-    dir = socket.assigns.config.dir
+    config = socket.assigns.config
 
     case shift(socket.assigns.compare, from, to) do
       nil ->
-        Chart.payload(dir, series, from, to, now)
+        Chart.payload(config, series, from, to, now)
 
       shift ->
-        main = Chart.payload(dir, series, from, to, now, tier_from: from - shift)
+        main = Chart.payload(config, series, from, to, now, tier_from: from - shift)
         # Whole display buckets, so both windows share one grid.
         width = if main.step == main.tier, do: main.step, else: 2 * main.step
         shift = max(1, round(shift / width)) * width
 
         old =
-          Chart.payload(dir, series, main.start - shift, to - shift, now, tier_from: from - shift)
+          Chart.payload(config, series, main.start - shift, to - shift, now,
+            tier_from: from - shift
+          )
 
         Map.put(main, :compare, %{label: socket.assigns.compare, series: old.series})
     end

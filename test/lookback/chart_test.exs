@@ -18,7 +18,7 @@ defmodule Lookback.ChartTest do
   end
 
   defp payload(from, to, now) do
-    Lookback.Chart.payload(Lookback.config().dir, Lookback.headers(), from, to, now)
+    Lookback.Chart.payload(Lookback.config(), Lookback.headers(), from, to, now)
   end
 
   test "quantiles from too few samples are left out" do
