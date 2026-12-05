@@ -10,4 +10,5 @@ Application.put_env(:phoenix, :json_library, Jason)
 
 {:ok, _} = TestApp.Endpoint.start_link()
 
-ExUnit.start(exclude: [:perf])
+Logger.configure(level: :warning)
+ExUnit.start(exclude: [:perf, :browser])

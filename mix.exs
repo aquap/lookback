@@ -26,6 +26,7 @@ defmodule Lookback.MixProject do
       {:telemetry_poller, "~> 1.0"},
       {:ecto_sql, "~> 3.10", optional: true},
       {:jason, "~> 1.4", only: :test},
+      {:bandit, "~> 1.5", only: :test},
       {:lazy_html, "~> 0.1", only: :test},
       {:stream_data, "~> 1.1", only: :test},
       {:benchee, "~> 1.3", only: :test}
