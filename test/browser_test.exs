@@ -44,13 +44,13 @@ defmodule Lookback.BrowserTest do
 
     assert result["errors"] == []
     lines = Enum.reject(result["before"]["series"], &String.ends_with?(&1, "(low)"))
-    assert ["Time", "all p99" | _] = lines
+    assert ["Time", "all" | _] = lines
     assert result["before"]["points"] in 450..500
     assert result["after"]["step"] < result["before"]["step"]
 
     compared = chart("range=30d&compare=previous")
     assert compared["errors"] == []
-    assert "all p99 (previous)" in compared["before"]["series"]
+    assert "all (previous)" in compared["before"]["series"]
   end
 
   test "markup in tag values and mark labels is drawn as text, under a nonce-only CSP" do

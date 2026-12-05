@@ -70,7 +70,6 @@ defmodule Lookback.Page do
        groups: groups,
        uplot_css: @uplot_css,
        selected: %{},
-       choices: %{},
        markers: Enum.map(@marker_kinds, &elem(&1, 0))
      )}
   end
@@ -93,6 +92,7 @@ defmodule Lookback.Page do
             else: "none"
           ),
         zoom: nil,
+        zooms: [],
         warnings: Lookback.warnings(socket.assigns.lookback)
       )
 
@@ -121,9 +121,29 @@ defmodule Lookback.Page do
   def handle_refresh(socket), do: {:noreply, socket}
 
   @impl true
-  def handle_event("lookback:zoom", %{"from" => from, "to" => to}, socket) when from < to do
-    socket = assign(socket, zoom: {from, to})
+  # Each zoom remembers the window it replaced; a click on a marker centres
+  # the window on it and turns compare off.
+  def handle_event("lookback:zoom", %{"from" => from, "to" => to} = params, socket)
+      when from < to do
+    socket =
+      socket
+      |> assign(zoom: {from, to}, zooms: [socket.assigns.zoom | socket.assigns.zooms])
+      |> then(&if params["centre"], do: assign(&1, compare: "none"), else: &1)
+
     {:noreply, push_charts(socket, from, to, System.os_time(:second))}
+  end
+
+  # Double-click: back to the previous window, or to the selected range at the top.
+  def handle_event("lookback:back", _params, socket) do
+    case socket.assigns.zooms do
+      [{from, to} | rest] ->
+        socket = assign(socket, zoom: {from, to}, zooms: rest)
+        {:noreply, push_charts(socket, from, to, System.os_time(:second))}
+
+      _ ->
+        send(self(), :load)
+        {:noreply, assign(socket, zoom: nil, zooms: [])}
+    end
   end
 
   def handle_event("lookback:series", %{"chart" => id} = params, socket) do
@@ -142,11 +162,6 @@ defmodule Lookback.Page do
     {:noreply, push_charts(socket, from, to, System.os_time(:second))}
   end
 
-  def handle_event("lookback:reset", _params, socket) do
-    send(self(), :load)
-    {:noreply, assign(socket, zoom: nil)}
-  end
-
   defp push_charts(%{assigns: %{group: {_, metrics}}} = socket, from, to, now) do
     socket = assign(socket, window: {from, to})
     headers = Enum.group_by(Lookback.headers(socket.assigns.lookback), & &1.name)
@@ -162,14 +177,14 @@ defmodule Lookback.Page do
 
         series ->
           id = chart_id(metric)
-          {payload, ranked, chosen} = choose(payload(socket, series, from, to, now), socket, id)
+          {payload, ranked, _chosen} = choose(payload(socket, series, from, to, now), socket, id)
 
-          socket
-          |> update(:choices, &Map.put(&1, id, {ranked, chosen}))
-          |> push_event(
+          push_event(
+            socket,
             "lookback:data",
             Map.merge(payload, %{
               id: id,
+              ranked: ranked,
               unit: unit(metric),
               markers: markers,
               empty: empty(payload, series)
@@ -322,7 +337,6 @@ defmodule Lookback.Page do
       >{label}</button>
     </div>
     <.card :for={metric <- (@group && elem(@group, 1)) || []} title={Enum.join(metric.name, ".")}>
-      <.series_selector id={chart_id(metric)} choices={@choices[chart_id(metric)]} />
       <div
         id={chart_id(metric)}
         phx-hook=".LookbackChart"
@@ -333,28 +347,6 @@ defmodule Lookback.Page do
     </.card>
     """
   end
-
-  attr :id, :string, required: true
-  attr :choices, :any, default: nil
-
-  defp series_selector(%{choices: {ranked, _}} = assigns) when length(ranked) > 1 do
-    ~H"""
-    <details class="mb-2">
-      <summary class="small">
-        Series: {length(elem(@choices, 1))} of {length(elem(@choices, 0))}
-      </summary>
-      <form id={"#{@id}-series"} phx-change="lookback:series">
-        <input type="hidden" name="chart" value={@id} />
-        <label :for={label <- elem(@choices, 0)} class="small mr-3">
-          <input type="checkbox" name="labels[]" value={label} checked={label in elem(@choices, 1)} />
-          {label}
-        </label>
-      </form>
-    </details>
-    """
-  end
-
-  defp series_selector(assigns), do: ~H""
 
   defp ranges, do: @ranges
   defp marker_kinds, do: @marker_kinds
