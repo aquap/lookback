@@ -322,4 +322,14 @@ defmodule Lookback.AcceptanceTest do
   end
 
   defp p50(_view, payload), do: payload
+
+  test "compare year is unavailable for windows past 36 days" do
+    {:ok, view, html} =
+      live(build_conn(), "/dashboard/lookback?nav=phoenix&range=13mo&compare=year")
+
+    assert html =~ ~s(title="needs a window of 36 days or less")
+    refute render(view) =~ ~s(btn btn-primary btn-sm">year)
+    {:ok, _view, html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=30d")
+    refute html =~ "needs a window of 36 days"
+  end
 end

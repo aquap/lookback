@@ -365,4 +365,14 @@ defmodule Lookback.Chart do
   end
 
   def measure(payload, _chosen), do: payload
+
+  @doc """
+  The longest window a compare can use: the compared window, `shift` seconds
+  earlier (or the window's own length for `:window`), must stay inside the
+  longest tier, `[{step, rows}]`.
+  """
+  def max_compare_window(tiers, :window), do: div(span(tiers), 2)
+  def max_compare_window(tiers, shift), do: span(tiers) - shift
+
+  defp span(tiers), do: tiers |> Enum.map(fn {step, rows} -> step * rows end) |> Enum.max()
 end

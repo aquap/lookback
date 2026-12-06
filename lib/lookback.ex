@@ -183,7 +183,9 @@ defmodule Lookback do
   Options:
 
     * `:from`, `:to` - `DateTime` or Unix seconds; the last hour by default
-    * `:compare` - `:previous`, `:week` or `:year`; none by default
+    * `:compare` - `:previous`, `:week` or `:year`; none by default. The
+      compared window must lie inside the longest stored tier, so `:year`
+      needs a window of 36 days or less with the default tiers
     * `:tags` - a map that filters series, such as `%{"route" => "/posts/:id"}`
     * `:limit` - series returned after ranking, 10 by default; `"all"` is
       always included when the metric has it
@@ -220,9 +222,9 @@ defmodule Lookback do
   quantile from too few samples (p99 below 100, p99.9 below 1,000) is `nil`.
   Markers cover both windows.
 
-  Errors are returned, not raised: `{:error, :not_running}` and
+  Errors are returned, not raised: `{:error, :not_running}`,
   `{:error, {:unknown_metric, names}}`, where `names` lists every recorded
-  metric.
+  metric, and `{:error, {:compare_window_too_long, compare, max_seconds}}`.
   """
   def query(metric, opts \\ []) when is_binary(metric) do
     Lookback.Query.run(metric, opts)

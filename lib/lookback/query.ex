@@ -16,9 +16,19 @@ defmodule Lookback.Query do
     from = time(opts[:from], to - 3_600)
 
     with {:ok, config, headers, events} <- source(opts),
-         {:ok, headers} <- pick(headers, metric, opts[:tags]) do
+         {:ok, headers} <- pick(headers, metric, opts[:tags]),
+         :ok <- compare_fits(headers, opts[:compare], to - from) do
       {:ok, result(metric, config, headers, events, from, to, now, opts)}
     end
+  end
+
+  # The compared window must lie inside the longest stored tier.
+  defp compare_fits(_headers, nil, _window), do: :ok
+
+  defp compare_fits([h | _], compare, window) do
+    tiers = Enum.map(h.tiers, &{&1.step, &1.length})
+    max = Chart.max_compare_window(tiers, Map.fetch!(@shifts, compare))
+    if window <= max, do: :ok, else: {:error, {:compare_window_too_long, compare, max}}
   end
 
   defp source(opts) do

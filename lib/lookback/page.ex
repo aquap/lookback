@@ -88,11 +88,7 @@ defmodule Lookback.Page do
       assign(socket,
         range: range,
         group: group,
-        compare:
-          if(List.keymember?(@compares, params["compare"], 0),
-            do: params["compare"],
-            else: "none"
-          ),
+        compare: compare(socket.assigns.config, params["compare"], range),
         zoom: nil,
         zooms: [],
         warnings:
@@ -272,7 +268,7 @@ defmodule Lookback.Page do
   end
 
   defp payload(socket, series, from, to, now, opts) do
-    case shift(socket.assigns.compare, from, to) do
+    case shift(socket, socket.assigns.compare, from, to) do
       nil ->
         call(socket, Chart, :payload, [socket.assigns.config, series, from, to, now, opts])
 
@@ -283,10 +279,37 @@ defmodule Lookback.Page do
     end
   end
 
-  defp shift("none", _from, _to), do: nil
-  defp shift(compare, from, to), do: shift(Map.new(@compares)[compare], from, to, compare)
-  defp shift(:window, from, to, _), do: to - from
-  defp shift(seconds, _from, _to, _), do: seconds
+  defp shift(_socket, "none", _from, _to), do: nil
+
+  defp shift(socket, compare, from, to) do
+    if compare_fits?(socket.assigns.config, compare, to - from),
+      do: shift(Map.new(@compares)[compare], from, to)
+  end
+
+  defp shift(:window, from, to), do: to - from
+  defp shift(seconds, _from, _to), do: seconds
+
+  # A compare from the URL, or none when unknown or too long for the range.
+  defp compare(config, compare, range) do
+    if List.keymember?(@compares, compare, 0) and config != nil and
+         compare_fits?(config, compare, Map.new(@ranges)[range]),
+       do: compare,
+       else: "none"
+  end
+
+  # The compared window must lie inside the longest tier.
+  defp compare_fits?(_config, "none", _window), do: true
+
+  defp compare_fits?(config, compare, window),
+    do: window <= Chart.max_compare_window(config.tiers, Map.new(@compares)[compare])
+
+  # Button title for a compare the selected range is too long for.
+  defp compare_title(config, compare, range) do
+    unless compare_fits?(config, compare, Map.new(@ranges)[range]) do
+      days = div(Chart.max_compare_window(config.tiers, Map.new(@compares)[compare]), 86_400)
+      "needs a window of #{days} days or less"
+    end
+  end
 
   # A window with no values: says when recording of this metric started.
   defp empty(payload, headers) do
@@ -367,13 +390,20 @@ defmodule Lookback.Page do
         class={if range == @range, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
       >{range}</.link>
       <span class="ml-3 small">compare</span>
-      <.link
-        :for={{compare, _} <- compares()}
-        patch={
-          live_dashboard_path(@socket, @page, nav: elem(@group, 0), range: @range, compare: compare)
-        }
-        class={if compare == @compare, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
-      >{compare}</.link>
+      <%= for {compare, _} <- compares() do %>
+        <span
+          :if={title = compare_title(@config, compare, @range)}
+          class="btn btn-link btn-sm disabled"
+          title={title}
+        >{compare}</span>
+        <.link
+          :if={!compare_title(@config, compare, @range)}
+          patch={
+            live_dashboard_path(@socket, @page, nav: elem(@group, 0), range: @range, compare: compare)
+          }
+          class={if compare == @compare, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
+        >{compare}</.link>
+      <% end %>
       <span class="ml-3 small">markers</span>
       <button
         :for={{kind, label} <- marker_kinds()}

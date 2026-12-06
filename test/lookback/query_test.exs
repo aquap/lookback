@@ -90,6 +90,17 @@ defmodule Lookback.QueryTest do
     assert @metric in names
   end
 
+  test "a compare whose window would reach past the longest tier is an error", %{tmp_dir: dir} do
+    start(dir)
+    now = System.os_time(:second)
+    seed(now)
+    # 400 days of hourly rows: a year earlier (364 days) leaves 36 days.
+    assert {:ok, _} = Lookback.query(@metric, from: now - 36 * @day, to: now, compare: :year)
+
+    assert {:error, {:compare_window_too_long, :year, 3_110_400}} =
+             Lookback.query(@metric, from: now - 90 * @day, to: now, compare: :year)
+  end
+
   test "a copied directory reads with dir: and nothing in it changes", %{tmp_dir: dir} do
     start(dir)
     now = System.os_time(:second)
