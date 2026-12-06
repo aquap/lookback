@@ -181,6 +181,14 @@ defmodule Lookback.RecordingTest do
     assert [%{measurement: ms}] = Lookback.metrics_history(db_time)
     assert_in_delta ms, 10, 10 * 0.05
 
+    # Each distribution also records the untagged "all" series: the three
+    # requests of the second minute (the first only registered the series).
+    for name <- ~w(phoenix.request.queries phoenix.request.db_time) do
+      {:ok, result} = Lookback.query(name, from: t0, to: t0 + 120)
+      counts = Map.new(result.series, &{&1.label, &1.count})
+      assert counts == %{"all" => 3, "/fail/:kind" => 3}, name
+    end
+
     query_time = Enum.find(metrics, &(&1.name == [:test_app, :repo, :query, :query_time]))
     sources = Lookback.metrics_history(query_time) |> Enum.map(& &1.label) |> Enum.sort()
     assert sources == ~w(authors comments posts raw tags)
