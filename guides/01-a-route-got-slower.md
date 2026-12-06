@@ -29,4 +29,4 @@ Lookback.query("phoenix.router_dispatch.stop.duration",
   from: DateTime.add(DateTime.utc_now(), -1, :day), compare: :week)
 ```
 
-The first series after "all" is the one with the largest change. Its `change` field is relative (2.0 means it doubled), and `markers` lists the releases in the window.
+The first series after "all" is the one with the largest change. Its `change` field is relative (1.0 means it doubled, 2.0 that it tripled), and `markers` lists the releases in the window.

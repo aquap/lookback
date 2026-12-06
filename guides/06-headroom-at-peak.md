@@ -4,7 +4,7 @@ How close does the app get to its limits at its busiest hour? This guide reads t
 
 ## Where to look
 
-Set the range to **7d**, so that every weekday peak is in view. The charts are last values sampled every 10 seconds; in the table, pick the **max** measure to read each period's highest sample.
+Set the range to **7d**, so that every weekday peak is in view. The charts are last values sampled every 10 seconds. A single-series chart draws last, min and max together: read the max line, or the peak column in the table, for each period's highest sample. Where a chart has several series, such as the pool with two repos, choose the max measure in the table.
 
 On the **lookback** tab (host charts need `:os_mon` in `extra_applications`):
 

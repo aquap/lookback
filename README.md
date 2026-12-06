@@ -7,7 +7,7 @@ Lookback keeps 13 months of Phoenix LiveDashboard metrics on local disk and adds
 1. Add the dependency to `mix.exs`:
 
    ```elixir
-   {:lookback, "~> 1.0"}
+   {:lookback, "~> 0.1"}
    ```
 
 2. Add `Lookback` to the children of the Telemetry supervisor that Phoenix generates (`MyAppWeb.Telemetry`), beside the poller:
@@ -37,7 +37,7 @@ With no options, Lookback records:
 - request latency per route, and for the whole endpoint;
 - requests by the status class the client received, including raised errors, unmatched paths and failed CSRF checks;
 - exceptions per route and status class, and 500s sent without raising, per route;
-- for each repo in `:ecto_repos`: query, queue and decode times, with query time broken down by table;
+- for each repo in `:ecto_repos`: total, query, queue and decode times, with query time broken down by table;
 - queries and database time per request, by route, including queries run in tasks the request starts;
 - connection pool use per repo (busy connections and waiting callers, sampled every 10 seconds);
 - BEAM memory and run queues, and host CPU, memory and disk when `:os_mon` is in `extra_applications`;
@@ -50,7 +50,7 @@ LiveDashboard's own Metrics page shows the same list, and after a restart it sta
 The page has a tab per metric group and a chart per metric, with ranges from 1 hour to 13 months. Dragging across a chart zooms every chart on the page and reloads finer data where the storage still holds it; double-clicking steps back out. A view that ends now redraws as each minute closes.
 
 - **Compare** draws the previous period, the same window a week earlier, or the same window 364 days earlier (so weekdays line up), in the same colour but fainter.
-- **Series.** A chart with several series, such as one per route, draws "all" and up to 10 others, with the top 4 in colour. Without compare they are ranked by total time spent (or total count for counters); with compare, by the size of the change. The table under the chart lists every series with its latest value, peak, count or total, share where one applies, and change. Each row can switch its own measure (p50, p90, p99, p99.9, min, mean or max), and clicking a measure's heading switches them all.
+- **Series.** A chart with several series, such as one per route, draws "all" and up to 9 others, with the top 4 in colour. Without compare they are ranked by total time spent (or total count for counters); with compare, by the size of the change. The table under the chart lists every series with its latest value, peak, count or total, share where one applies, and change. Each row can switch its own measure (p50, p90, p99, p99.9, min, mean or max), and clicking a measure's heading switches them all.
 - **Markers** draw releases, restarts, migrations (read from `schema_migrations`) and manual marks, each with its own toolbar button. A release is detected at boot when the application's code, a dependency's version, the OTP release or the `:release` value changes, and is labelled `release <vsn> <id>`. Hovering shows the details, including each repo's pool size; clicking centres the chart on the marker. `Lookback.mark("load test")` adds a manual mark.
 - **Warnings** appear in a panel at the top when something needs attention, for example storage on a temporary filesystem, an unwritable directory, a series limit reached, or a file that could not be read.
 
@@ -108,7 +108,7 @@ Each series is one preallocated file holding three rings of rows:
 | 10 minutes | 30 days |
 | 1 hour | 400 days |
 
-Files are allocated at full size when a series first appears, so disk use does not grow over time. A distribution series takes about 1.1 MB, a summary 0.8 MB, a last value 0.7 MB and a counter 0.4 MB. With the defaults, an app with 20 routes and one repo uses roughly 95 MB; the limit of 300 series puts the ceiling at about 330 MB.
+Files are allocated at full size when a series first appears, so disk use does not grow over time. A distribution series takes about 1.1 MB, a summary 0.8 MB, a last value 0.7 MB and a counter 0.4 MB. With the defaults, an app with 20 routes, one repo and about 10 tables uses roughly 90 MB; the limit of 300 series puts the ceiling at about 330 MB.
 
 Rows are written once a minute, one write per series file. Lookback never calls `fsync` on that path. A crash of the BEAM, including `kill -9`, loses at most the minute in progress; an operating system crash may also lose rows the kernel has not yet written back, about 30 seconds with default settings.
 
@@ -138,7 +138,7 @@ All options go in the child spec, for example `{Lookback, path: "/var/lib/lookba
 | `:instance` | none | Distinguishes two instances of one app sharing a `:path` |
 | `:name` | `Lookback` | Registered name, for running more than one Lookback |
 
-A series counts towards the limits while it has had an event within the span of the second-coarsest tier (30 days by default); a tag value that stops for longer gives up its slot. Its file keeps the history and is deleted once it has gone unwritten for the longest tier (400 days by default). Tag values are cut to 200 bytes of valid UTF-8, and values that are not strings, atoms or numbers are recorded as `invalid`.
+A series counts towards the limits while it has had an event within the span of the second-coarsest tier (30 days by default); a tag value that stops for longer gives up its slot. Its file keeps the history and is deleted once it has gone unwritten for the longest tier (400 days by default). Tag values are cut to 200 bytes, invalid UTF-8 bytes become `?`, and values that are not strings, atoms, floats or 64-bit integers are recorded as `invalid`.
 
 `Lookback.Metrics` provides `phoenix/0`, `repo/1`, `requests/1`, `pool/1`, `vm/0` and `default/0` for building a custom list. A per-metric limit goes in the metric's reporter options: `reporter_options: [lookback: [max_series: 100]]`.
 
@@ -153,7 +153,7 @@ In development, shorter tiers save disk:
 Measured on a 4 vCPU VM with OTP 27:
 
 - A request with the default metrics and no queries adds about 2.5 µs; with three queries, about 5.4 µs.
-- The minute flush takes about 50 ms for 1,000 idle series and 100 to 130 ms when all of them had events.
+- The minute flush takes 50 to 80 ms for 1,000 idle series and 100 to 130 ms when all of them had events.
 - Memory stays under 12 MB at 1,000 series.
 
 ## Not included
