@@ -293,19 +293,7 @@ defmodule Lookback.Page do
   @default_measure %{distribution: "p99", summary: "mean", last_value: "last"}
 
   defp choose(payload, socket, id) do
-    old = Map.new((payload[:compare] || %{series: []}).series, &{&1.label, &1})
-    col = rank_column(payload)
-    # Paired buckets carry a low and a high value; the line and its "vs"
-    # figure use the high.
-    col = {col, payload.step != payload.tier}
-
-    ranked =
-      payload.series
-      |> Enum.sort_by(fn s ->
-        change = if payload[:compare], do: change(payload.kind, s, old[s.label], col)
-        {s.label != "all", rank_change(change), -total(payload.kind, s, col)}
-      end)
-      |> Enum.map(& &1.label)
+    ranked = payload |> Chart.rank(rank_column(payload)) |> Enum.map(& &1.label)
 
     chosen = Map.get(socket.assigns.selected, id, Enum.take(ranked, @shown))
     order = ranked |> Enum.with_index() |> Map.new()
@@ -318,62 +306,16 @@ defmodule Lookback.Page do
     payload =
       payload
       |> Map.update!(:series, keep)
-      |> Map.put(:rank, rank_name(payload, socket.assigns.compare))
+      |> Map.put(:rank, Chart.rank_name(payload, socket.assigns.compare))
       |> then(fn p -> if p[:compare], do: update_in(p.compare.series, keep), else: p end)
 
     {payload, ranked}
   end
 
-  defp total(kind, s, _col) when kind in [:distribution, :summary], do: s.sum || 0
-  defp total(:counter, s, _col), do: s.count || 0
-  defp total(_kind, s, col), do: mean_or_nil(drawn(s, col)) || 0
-
-  # Relative change of the default measure's mean, or of the total for a
-  # counter: :new when the compared value is zero, nil without values in both.
-  @doc false
-  def change(:counter, s, old, _col), do: relative(s.count, old && old.count)
-
-  def change(_kind, s, old, col),
-    do: relative(mean_or_nil(drawn(s, col)), old && mean_or_nil(drawn(old, col)))
-
-  defp drawn(s, {col, false}), do: s.cols[col]
-  defp drawn(s, {col, true}), do: s.cols[col] |> Enum.drop(1) |> Enum.take_every(2)
-
-  defp relative(now, then) when is_number(now) and is_number(then) do
-    cond do
-      then != 0 -> (now - then) / then
-      now != 0 -> :new
-      true -> nil
-    end
-  end
-
-  defp relative(_now, _then), do: nil
-
-  # Sort key: new series first, then the largest change either way, then
-  # series without a change.
-  defp rank_change(nil), do: {2, 0}
-  defp rank_change(:new), do: {0, 0}
-  defp rank_change(change), do: {1, -abs(change)}
-
-  defp rank_name(payload, compare) do
-    cond do
-      payload[:compare] -> "by change vs #{compare}"
-      payload.kind in [:distribution, :summary] -> "by total time"
-      payload.kind == :counter -> "by total"
-      true -> "by mean"
-    end
-  end
-
-  defp mean_or_nil(values) do
-    case Enum.reject(values || [], &is_nil/1) do
-      [] -> nil
-      vs -> Enum.sum(vs) / length(vs)
-    end
-  end
-
   # Series rank by the kind's default measure, so rows keep their place when
   # one of them switches measure.
-  defp rank_column(payload) do
+  @doc false
+  def rank_column(payload) do
     Enum.find(
       payload.columns,
       hd(payload.columns),
@@ -425,29 +367,14 @@ defmodule Lookback.Page do
   defp measure(payload, _socket, _id), do: payload
 
   defp payload(socket, series, from, to, now, opts) do
-    config = socket.assigns.config
-
     case shift(socket.assigns.compare, from, to) do
       nil ->
-        Chart.payload(config, series, from, to, now, opts)
+        Chart.payload(socket.assigns.config, series, from, to, now, opts)
 
       shift ->
-        main = Chart.payload(config, series, from, to, now, [tier_from: from - shift] ++ opts)
-        # Whole display buckets, so both windows share one grid.
-        width = if main.step == main.tier, do: main.step, else: 2 * main.step
-        shift = max(1, round(shift / width)) * width
-
-        old =
-          Chart.payload(
-            config,
-            series,
-            main.start - shift,
-            to - shift,
-            now,
-            [tier_from: from - shift] ++ opts
-          )
-
-        Map.put(main, :compare, %{label: socket.assigns.compare, series: old.series})
+        socket.assigns.config
+        |> Chart.compared(series, from, to, now, shift, opts)
+        |> put_in([:compare, :label], socket.assigns.compare)
     end
   end
 
@@ -466,32 +393,14 @@ defmodule Lookback.Page do
   defp markers(lookback, from, to, shown) do
     for {at, kind, data} <- Lookback.events(from, to, lookback),
         Atom.to_string(kind) in shown do
-      %{at: at, kind: kind, label: marker_label(kind, data), detail: marker_detail(kind, data)}
+      %{
+        at: at,
+        kind: kind,
+        label: Lookback.Events.label(kind, data),
+        detail: Lookback.Events.detail(kind, data)
+      }
     end
   end
-
-  # A release is named by the host's :release value, else by its fingerprint.
-  defp marker_label(:deploy, data),
-    do: "release #{data[:vsn]} #{String.slice(data[:release] || data[:fingerprint] || "", 0, 7)}"
-
-  defp marker_label(:restart, _data), do: "restart"
-  defp marker_label(:migration, data), do: "migration #{data[:version]}"
-  defp marker_label(:mark, data), do: data[:label]
-
-  # The full release value (or the fingerprint's start) and the pool sizes.
-  defp marker_detail(:deploy, data) do
-    id =
-      case data do
-        %{release: r} when is_binary(r) -> r
-        %{fingerprint: f} when is_binary(f) -> "fingerprint #{String.slice(f, 0, 12)}"
-        _ -> nil
-      end
-
-    pools = for {repo, size} <- Map.get(data, :pool_sizes, %{}), do: "#{repo} pool #{size}"
-    Enum.join(Enum.reject([id | pools], &is_nil/1), " · ")
-  end
-
-  defp marker_detail(_kind, _data), do: nil
 
   defp groups(metrics) do
     metrics

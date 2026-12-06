@@ -144,14 +144,96 @@ defmodule Lookback.Chart do
   defp value(_kind, col, _row) when col in [:rate, :mean], do: nil
   defp value(_kind, col, row), do: Map.get(row, col)
 
-  defp round3(nil), do: nil
-  defp round3(v) when v == 0, do: 0.0
+  @doc false
+  def round3(nil), do: nil
+  def round3(v) when v == 0, do: 0.0
 
-  defp round3(v) do
+  def round3(v) do
     digits = 2 - floor(:math.log10(abs(v)))
 
     if digits >= 0,
       do: Float.round(v / 1, min(digits, 15)),
       else: round(v / 10 ** -digits) * 10.0 ** -digits
+  end
+
+  @doc """
+  The payload for `[from, to)` with a compared window `shift` seconds
+  earlier under `:compare`, both on one tier and one grid: the shift is
+  rounded to whole display buckets.
+  """
+  def compared(config, headers, from, to, now, shift, opts \\ []) do
+    opts = [tier_from: from - shift] ++ opts
+    main = payload(config, headers, from, to, now, opts)
+    width = if main.step == main.tier, do: main.step, else: 2 * main.step
+    shift = max(1, round(shift / width)) * width
+    old = payload(config, headers, main.start - shift, to - shift, now, opts)
+    Map.put(main, :compare, %{label: nil, shift: shift, series: old.series})
+  end
+
+  @doc """
+  Series in rank order, each with its `:change` against the compared window
+  (nil without compare). "all" comes first. Without compare, distributions
+  and summaries rank by total time, counters by total count and other kinds
+  by the mean of `col`; with compare, by the size of the change in `col`
+  (new series first), series without a change following by total.
+  """
+  def rank(payload, col) do
+    old = Map.new((payload[:compare] || %{series: []}).series, &{&1.label, &1})
+    col = {col, payload.step != payload.tier}
+
+    payload.series
+    |> Enum.map(fn s ->
+      Map.put(s, :change, if(payload[:compare], do: change(payload.kind, s, old[s.label], col)))
+    end)
+    |> Enum.sort_by(&{&1.label != "all", rank_change(&1.change), -total(payload.kind, &1, col)})
+  end
+
+  def rank_name(payload, compare) do
+    cond do
+      payload[:compare] -> "by change vs #{compare}"
+      payload.kind in [:distribution, :summary] -> "by total time"
+      payload.kind == :counter -> "by total"
+      true -> "by mean"
+    end
+  end
+
+  defp total(kind, s, _col) when kind in [:distribution, :summary], do: s.sum || 0
+  defp total(:counter, s, _col), do: s.count || 0
+  defp total(_kind, s, col), do: mean_or_nil(drawn(s, col)) || 0
+
+  @doc """
+  Relative change of `col`'s mean (`{column, paired?}`), or of the total for
+  a counter: :new when the compared value is zero, nil without values in both.
+  """
+  def change(:counter, s, old, _col), do: relative(s.count, old && old.count)
+
+  def change(_kind, s, old, col),
+    do: relative(mean_or_nil(drawn(s, col)), old && mean_or_nil(drawn(old, col)))
+
+  @doc "The values a column draws: each bucket's high when buckets are paired."
+  def drawn(s, {col, false}), do: s.cols[col]
+  def drawn(s, {col, true}), do: s.cols[col] |> Enum.drop(1) |> Enum.take_every(2)
+
+  defp relative(now, then) when is_number(now) and is_number(then) do
+    cond do
+      then != 0 -> (now - then) / then
+      now != 0 -> :new
+      true -> nil
+    end
+  end
+
+  defp relative(_now, _then), do: nil
+
+  # New series first, then the largest change either way, then no change.
+  defp rank_change(nil), do: {2, 0}
+  defp rank_change(:new), do: {0, 0}
+  defp rank_change(change), do: {1, -abs(change)}
+
+  @doc false
+  def mean_or_nil(values) do
+    case Enum.reject(values || [], &is_nil/1) do
+      [] -> nil
+      vs -> Enum.sum(vs) / length(vs)
+    end
   end
 end

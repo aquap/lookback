@@ -9,6 +9,42 @@ defmodule Lookback do
   3. In the router's `live_dashboard` call, set `metrics: Lookback.Metrics`,
      `metrics_history: {Lookback, :metrics_history, []}` and
      `additional_pages: [lookback: Lookback.Page]`.
+
+  ## Reading history from code
+
+  `query/2` returns one metric's window as plain data, with the same
+  numbers the page shows. It suits an iex session, a remote shell and AI
+  agents (Tidewave's `get_docs Lookback` shows this text).
+
+  Did the last release change latency, and on which route?
+
+      Lookback.query("phoenix.router_dispatch.stop.duration",
+        from: DateTime.add(DateTime.utc_now(), -7, :day), compare: :week)
+
+  Series come ranked by change against the same window a week earlier,
+  which keeps weekday and time of day aligned; `change` is relative, or
+  `:new` when the earlier value was zero. Release markers are in
+  `markers`.
+
+  How many requests failed, and how many in all?
+
+      Lookback.query("phoenix.endpoint.stop.count", from: ~U[2026-12-03 14:00:00Z],
+        to: ~U[2026-12-03 16:00:00Z])
+
+  Each status class has a `total`; the `"all"` series sums them.
+
+  What does Lookback record? Ask for a name that does not exist:
+  `{:error, {:unknown_metric, names}}` lists every recorded metric.
+
+  In production, through the release's remote shell:
+
+      bin/my_app rpc 'Lookback.query("phoenix.router_dispatch.stop.duration") |> IO.inspect()'
+
+  A copy of the directory, such as one fetched from a server, is read with
+  `dir:`, which writes nothing to it. Starting Lookback on a copy would add
+  its own markers and rows and could delete old files.
+
+      Lookback.query("phoenix.router_dispatch.stop.duration", dir: "/tmp/prod-lookback/my_app")
   """
 
   use Supervisor
@@ -102,6 +138,60 @@ defmodule Lookback do
     _ -> []
   catch
     _, _ -> []
+  end
+
+  @doc """
+  One metric's history over a window, ranked and summarised as on the page.
+
+  `metric` is the dotted name LiveDashboard shows, such as
+  `"phoenix.router_dispatch.stop.duration"`.
+
+  Options:
+
+    * `:from`, `:to` - `DateTime` or Unix seconds; the last hour by default
+    * `:compare` - `:previous`, `:week` or `:year`; none by default
+    * `:tags` - a map that filters series, such as `%{"route" => "/posts/:id"}`
+    * `:limit` - series returned after ranking, 10 by default; `"all"` is
+      always included when the metric has it
+    * `:points` - time buckets per series, 60 by default
+    * `:dir` - read a Lookback directory (one app's, holding `series/` and
+      `events.log`) instead of the running instance; nothing is written
+    * `:name` - the running instance, `Lookback` by default
+
+  Returns `{:ok, result}`:
+
+      {:ok,
+       %{metric: "phoenix.router_dispatch.stop.duration", kind: :distribution,
+         unit: "millisecond", tier: 600, compare: :week, rank: "by change vs week",
+         from: ~U[2026-11-29 12:00:00Z], to: ~U[2026-12-06 12:00:00Z],
+         series: [
+           %{label: "/posts/:id", tags: %{"route" => "/posts/:id"},
+             count: 1_204_311, sum: 248_000_000.0, coverage: 1.0,
+             measures: %{p99: %{mean: 307.0, peak: 512.0, latest: 298.0}, ...},
+             compare: %{count: 1_190_204, sum: ..., measures: %{p99: %{mean: 102.0, ...}, ...}},
+             change: 2.01,
+             points: [{~U[2026-11-29 12:00:00Z], %{count: 16_210, p99: 101.0, ...}}, ...]},
+           ...],
+         markers: [%{at: ~U[2026-12-03 14:02:11Z], kind: :deploy,
+                     label: "release 0.1.0 3f9e2c1", data: %{...}}, ...]}}
+
+  Per series, `count` and `sum` are exact totals for the window; counters
+  give `total` instead. Per measure, `mean` is the mean of the values the
+  page draws (the basis of its "vs" column), `peak` the largest and
+  `latest` the last. `change` is the relative change of the kind's default
+  measure (p99 for distributions, the total for counters) against the
+  compared window: `:new` when the compared value is zero, `nil` without
+  data in both. A point holds, per measure, the largest value in its
+  bucket, since a mean of quantiles hides spikes, and the summed count. A
+  quantile from too few samples (p99 below 100, p99.9 below 1,000) is `nil`.
+  Markers cover both windows.
+
+  Errors are returned, not raised: `{:error, :not_running}` and
+  `{:error, {:unknown_metric, names}}`, where `names` lists every recorded
+  metric.
+  """
+  def query(metric, opts \\ []) when is_binary(metric) do
+    Lookback.Query.run(metric, opts)
   end
 
   defp history_column(:counter, kind) when kind in [:counter, :summary, :distribution], do: :count

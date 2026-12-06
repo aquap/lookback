@@ -43,6 +43,10 @@ The page has a tab per metric group and one chart per metric. Ranges run from 1 
 
 Each chart uses the finest stored resolution that covers the window and sends about 500 points. A point that merges several stored rows is drawn as a shaded band from its lowest to its highest value, so overnight troughs and short spikes both stay visible. A p99 is hidden where a point holds fewer than 100 samples, and a p99.9 where it holds fewer than 1,000. Shading marks points built from incomplete data, such as the minutes around a restart.
 
+## Reading history from code
+
+`Lookback.query/2` returns one metric's window as plain data, ranked and summarised as on the page, with markers. It works in iex, through a release's remote shell (`bin/my_app rpc 'Lookback.query("phoenix.router_dispatch.stop.duration", compare: :week) |> IO.inspect()'`) and for AI agents, which find the recipes in the `Lookback` module docs. `dir:` reads a copied directory without writing to it.
+
 ## Storage
 
 Each series is one preallocated file holding three rings of rows:

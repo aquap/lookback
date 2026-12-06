@@ -53,6 +53,14 @@ defmodule Lookback.Events do
     end
   end
 
+  @doc "Reads the log's events without creating or changing it; `[]` when unreadable."
+  def read(dir) do
+    case File.read(path(dir)) do
+      {:ok, <<@magic, @version::little-16, records::binary>>} -> elem(decode(records, [], 0), 0)
+      _ -> []
+    end
+  end
+
   # Decodes records, stopping at a torn or corrupt tail. A record that is
   # intact but cannot be decoded, such as one naming an atom the running code
   # does not have, is skipped.
@@ -121,4 +129,28 @@ defmodule Lookback.Events do
           ]
     end
   end
+
+  @doc "A marker's label: `release <vsn> <id>`, `migration <version>`, a mark's text."
+  # A release is named by the host's :release value, else by its fingerprint.
+  def label(:deploy, data),
+    do: "release #{data[:vsn]} #{String.slice(data[:release] || data[:fingerprint] || "", 0, 7)}"
+
+  def label(:restart, _data), do: "restart"
+  def label(:migration, data), do: "migration #{data[:version]}"
+  def label(:mark, data), do: data[:label]
+
+  # The full release value (or the fingerprint's start) and the pool sizes.
+  def detail(:deploy, data) do
+    id =
+      case data do
+        %{release: r} when is_binary(r) -> r
+        %{fingerprint: f} when is_binary(f) -> "fingerprint #{String.slice(f, 0, 12)}"
+        _ -> nil
+      end
+
+    pools = for {repo, size} <- Map.get(data, :pool_sizes, %{}), do: "#{repo} pool #{size}"
+    Enum.join(Enum.reject([id | pools], &is_nil/1), " · ")
+  end
+
+  def detail(_kind, _data), do: nil
 end
