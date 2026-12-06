@@ -60,7 +60,8 @@ defmodule Lookback.Page do
 
   @impl true
   def mount(_params, %{lookback: lookback}, socket) do
-    config = Lookback.config(lookback)
+    socket = assign(socket, lookback: lookback)
+    config = config(socket)
     groups = if config, do: groups(config.metrics), else: []
 
     {:ok,
@@ -94,7 +95,11 @@ defmodule Lookback.Page do
           ),
         zoom: nil,
         zooms: [],
-        warnings: Lookback.warnings(socket.assigns.lookback)
+        warnings:
+          if(socket.assigns.config,
+            do: call(socket, Lookback, :warnings, [socket.assigns.lookback]),
+            else: []
+          )
       )
 
     if connected?(socket), do: send(self(), :load)
@@ -102,9 +107,11 @@ defmodule Lookback.Page do
   end
 
   @impl true
+  def handle_info(:load, %{assigns: %{config: nil}} = socket), do: {:noreply, socket}
+
   def handle_info(:load, socket) do
     now = System.os_time(:second)
-    closed = Lookback.closed(socket.assigns.lookback)
+    closed = call(socket, Lookback, :closed, [socket.assigns.lookback])
     socket = assign(socket, closed: closed)
     {:noreply, push_charts(socket, now - Map.new(@ranges)[socket.assigns.range], now, now)}
   end
@@ -112,9 +119,12 @@ defmodule Lookback.Page do
   # A range view ending now is redrawn when the Flusher has closed another
   # minute; a zoomed view stays as it is.
   @impl true
+  def handle_refresh(%{assigns: %{config: nil}} = socket), do: {:noreply, socket}
+
   def handle_refresh(%{assigns: %{zoom: nil}} = socket) do
-    if connected?(socket) and Lookback.closed(socket.assigns.lookback) != socket.assigns[:closed],
-      do: send(self(), :load)
+    if connected?(socket) and
+         call(socket, Lookback, :closed, [socket.assigns.lookback]) != socket.assigns[:closed],
+       do: send(self(), :load)
 
     {:noreply, socket}
   end
@@ -179,8 +189,12 @@ defmodule Lookback.Page do
 
   defp push_charts(%{assigns: %{group: {_, metrics}}} = socket, from, to, now) do
     socket = assign(socket, window: {from, to})
-    headers = Enum.group_by(Lookback.headers(socket.assigns.lookback), & &1.name)
-    markers = markers(socket.assigns.lookback, from, to, socket.assigns.markers)
+
+    headers =
+      Enum.group_by(call(socket, Lookback, :headers, [socket.assigns.lookback]), & &1.name)
+
+    copying = call(socket, Lookback, :copying, [socket.assigns.lookback])
+    markers = markers(socket, from, to, socket.assigns.markers)
 
     series = fn metric ->
       kind = Lookback.Series.kind(metric)
@@ -200,7 +214,7 @@ defmodule Lookback.Page do
         nil ->
           case Map.get(headers, Enum.map(name, &Atom.to_string/1), []) do
             [] -> %{series: []}
-            hs -> Chart.payload(socket.assigns.config, hs, from, to, now)
+            hs -> call(socket, Chart, :payload, [socket.assigns.config, hs, from, to, now])
           end
 
         payload ->
@@ -236,8 +250,7 @@ defmodule Lookback.Page do
               ranked: ranked,
               unit: unit(metric),
               markers: markers,
-              copying:
-                Enum.any?(series.(metric), &Lookback.copying?(&1.id, socket.assigns.lookback)),
+              copying: Enum.any?(series.(metric), &MapSet.member?(copying, &1.id)),
               empty: empty(payload, series.(metric))
             })
           )
@@ -261,11 +274,11 @@ defmodule Lookback.Page do
   defp payload(socket, series, from, to, now, opts) do
     case shift(socket.assigns.compare, from, to) do
       nil ->
-        Chart.payload(socket.assigns.config, series, from, to, now, opts)
+        call(socket, Chart, :payload, [socket.assigns.config, series, from, to, now, opts])
 
       shift ->
-        socket.assigns.config
-        |> Chart.compared(series, from, to, now, shift, opts)
+        socket
+        |> call(Chart, :compared, [socket.assigns.config, series, from, to, now, shift, opts])
         |> put_in([:compare, :label], socket.assigns.compare)
     end
   end
@@ -282,8 +295,8 @@ defmodule Lookback.Page do
     if values == [], do: %{since: headers |> Enum.map(& &1.created_at) |> Enum.min()}
   end
 
-  defp markers(lookback, from, to, shown) do
-    for {at, kind, data} <- Lookback.events(from, to, lookback),
+  defp markers(socket, from, to, shown) do
+    for {at, kind, data} <- call(socket, Lookback, :events, [from, to, socket.assigns.lookback]),
         Atom.to_string(kind) in shown do
       %{
         at: at,
@@ -292,6 +305,21 @@ defmodule Lookback.Page do
         detail: Lookback.Events.detail(kind, data)
       }
     end
+  end
+
+  # Reads go to the node chosen in LiveDashboard's node selector, where that
+  # node's Lookback keeps its own history.
+  defp call(%{assigns: %{page: %{node: node}}}, module, fun, args) when node != node(),
+    do: :erpc.call(node, module, fun, args, 30_000)
+
+  defp call(_socket, module, fun, args), do: apply(module, fun, args)
+
+  # nil when Lookback is not running there, or the node cannot be reached.
+  defp config(socket) do
+    call(socket, Lookback, :config, [socket.assigns.lookback])
+  catch
+    :error, {:erpc, _} -> nil
+    :error, {:exception, _, _} -> nil
   end
 
   defp groups(metrics) do
@@ -316,7 +344,7 @@ defmodule Lookback.Page do
       {@uplot_css}
     </style>
     {hook_script()}
-    <p :if={@config == nil}>Lookback is not running.</p>
+    <p :if={@config == nil}>Lookback is not running on {@page.node}.</p>
     <.card :if={@warnings != []} title="Lookback warnings">
       <p :for={w <- @warnings}>
         <code>{w.code}</code> {w.message} (since {DateTime.from_unix!(w.since)})

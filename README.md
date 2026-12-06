@@ -116,6 +116,23 @@ The default directory is `~/.local/share/lookback/<otp_app>`. On a server, a ded
 
 Under `mix test`, Lookback keeps rows in memory and writes nothing to disk. A release does not include Mix, so production always uses files.
 
+### Changing retention
+
+`:tiers` sets each resolution and how many rows it keeps, as `[{step_seconds, rows}, ...]` from finest to coarsest; each step should divide the next. The defaults are `[{60, 2_880}, {600, 4_320}, {3_600, 9_600}]`. A file holds every row of every tier, so retention trades directly against disk: a distribution row takes 64 bytes, a summary 48, a last value 40 and a counter 24.
+
+```elixir
+# Two years of hourly history: a distribution file grows from 1.1 MB to 1.6 MB.
+{Lookback, path: "/var/lib/lookback", tiers: [{60, 2_880}, {600, 4_320}, {3_600, 17_520}]}
+
+# A week of 1-minute rows for closer debugging: also about 1.5 MB per distribution.
+{Lookback, path: "/var/lib/lookback", tiers: [{60, 10_080}, {600, 4_320}, {3_600, 9_600}]}
+
+# Development: two days of minutes and a week of 10-minute rows, about 0.25 MB per distribution.
+{Lookback, tiers: [{60, 2_880}, {600, 1_008}]}
+```
+
+The longest tier also sets when a file that has gone unwritten is deleted, and the second-coarsest sets how long a quiet series keeps its place under the series limits. A new schedule applies to series created after the change; existing files keep the schedule they were created with.
+
 ## Upgrades
 
 Each series file records its format version and row layout. After an upgrade that changes either, Lookback renames the older file to `<id>.v<version>.lkb` at boot, records into a new file from the first minute, and copies the old rows across in the background: newest first, about one series a second, slower if the system is busy. Until a series is copied the page shows its recent data, with a note that older history is being copied. Files written by a newer version, after a downgrade, are set aside with a warning.
@@ -130,7 +147,7 @@ All options go in the child spec, for example `{Lookback, path: "/var/lib/lookba
 | `:metrics` | `Lookback.Metrics.default/0` | `Telemetry.Metrics` definitions to record |
 | `:max_series` | 300 | Series limit across all metrics |
 | `:max_series_per_metric` | 50 | Tag combinations per metric before the rest fold into "other"; routes, methods and status classes are exempt |
-| `:tiers` | see Storage | `[{step_seconds, rows}, ...]`; applies to series created after the change |
+| `:tiers` | see Changing retention | `[{step_seconds, rows}, ...]`; applies to series created after the change |
 | `:host_metrics` | `true` | Record CPU, memory and disk through `:os_mon` |
 | `:migrations` | `true` | Mark migrations from each repo's `schema_migrations` |
 | `:store` | `:file`, or `:memory` under `mix test` | Where rows are kept |
@@ -142,12 +159,6 @@ A series counts towards the limits while it has had an event within the span of 
 
 `Lookback.Metrics` provides `phoenix/0`, `repo/1`, `requests/1`, `pool/1`, `vm/0` and `default/0` for building a custom list. A per-metric limit goes in the metric's reporter options: `reporter_options: [lookback: [max_series: 100]]`.
 
-In development, shorter tiers save disk:
-
-```elixir
-{Lookback, tiers: [{60, 2_880}, {600, 1_008}]}
-```
-
 ## Cost
 
 Measured on a 4 vCPU VM with OTP 27:
@@ -158,7 +169,7 @@ Measured on a 4 vCPU VM with OTP 27:
 
 ## Not included
 
-There is no alerting, no forecasting, no tracing, no clustering and no export to other systems. Each node records its own metrics. The `[:lookback, :warning]` telemetry event is there for a host that wants to send warnings somewhere.
+There is no alerting, no forecasting, no tracing and no export to other systems. In a cluster, each node records its own metrics to its own disk, and the page shows the node chosen in LiveDashboard's node selector; there is no combined view across nodes. The `[:lookback, :warning]` telemetry event is there for a host that wants to send warnings somewhere.
 
 ## Licence
 

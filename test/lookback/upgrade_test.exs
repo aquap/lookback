@@ -99,14 +99,14 @@ defmodule Lookback.UpgradeTest do
     assert File.exists?(Path.join(series_dir(dir), "#{old.id}.v1.lkb"))
     [{_, new}] = :ets.lookup(state.meta, {:series, old.id})
     assert new.fields == Lookback.Row.layout(:distribution)
-    assert Lookback.copying?(old.id)
+    assert old.id in Lookback.copying()
 
     # The new file already has its own row for one of the old timestamps.
     :ok = Store.put(Path.join(dir, "lookback"), [{new, 600, @now - 600, row(999.0)}])
 
     capture_log(fn -> copy_all(state) end)
     refute File.exists?(Path.join(series_dir(dir), "#{old.id}.v1.lkb"))
-    refute Lookback.copying?(old.id)
+    refute old.id in Lookback.copying()
 
     assert [{_, %{p99: 100.0, p90: nil, p999: nil}}, {_, %{p99: 999.0, p90: 20.0}}] =
              read(dir, new, 600, @now - 1_200, @now)

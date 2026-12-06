@@ -309,11 +309,9 @@ defmodule Lookback do
   def config(name \\ __MODULE__), do: lookup(name, :config)
 
   @doc false
-  # Whether series `id` still has older history being copied into its file.
-  def copying?(id, name \\ __MODULE__) do
-    :ets.member(table(name), {:copying, id})
-  rescue
-    ArgumentError -> false
+  # Ids of series that still have older history being copied into their file.
+  def copying(name \\ __MODULE__) do
+    MapSet.new(:ets.select(table(name), [{{{:copying, :"$1"}, :_}, [], [:"$1"]}]))
   end
 
   @doc false
