@@ -13,7 +13,14 @@ defmodule Lookback.PoolTest do
 
   test "pool sizes come from each recorded repo's config, 10 when unset" do
     metrics = Lookback.Metrics.pool([SizedRepo, UnsetRepo])
-    assert Pool.repos(metrics) == [{SizedRepo, 4}, {UnsetRepo, 10}]
+
+    assert [{SizedRepo, 4, [:lookback, :pool_test, :sized_repo, :pool]}, {UnsetRepo, 10, _}] =
+             Pool.repos(metrics)
+
+    assert "lookback.pool_test.sized_repo.pool.busy" in Enum.map(
+             metrics,
+             &Enum.join(&1.name, ".")
+           )
   end
 
   test "busy is the pool size minus ready connections; queue is waiting callers" do
@@ -26,12 +33,12 @@ defmodule Lookback.PoolTest do
 
     :telemetry.attach(
       {__MODULE__, ref},
-      [:lookback, :repo, :pool],
+      [:sized_repo, :pool],
       fn _, m, _, _ -> send(self(), m) end,
       nil
     )
 
-    assert Pool.measure([{SizedRepo, 4}]) == :ok
+    assert Pool.measure([{SizedRepo, 4, [:sized_repo, :pool]}]) == :ok
     refute_received %{busy: _}
     :telemetry.detach({__MODULE__, ref})
   end

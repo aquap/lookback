@@ -87,8 +87,13 @@ defmodule Lookback.Metrics do
   max keeps the highest sample of each minute.
   """
   def pool(repos) do
-    for m <- ~w(busy queue) do
-      last_value("lookback.repo.pool.#{m}", tags: [:repo], reporter_options: [pool_repos: repos])
+    for repo <- repos, prefix = prefix(repo), m <- [:busy, :queue] do
+      last_value(Enum.join(prefix ++ [:pool, m], "."),
+        event_name: prefix ++ [:pool],
+        measurement: m,
+        tags: [:repo],
+        reporter_options: [pool_repos: [repo]]
+      )
     end
   end
 

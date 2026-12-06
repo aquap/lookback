@@ -6,11 +6,16 @@ defmodule Lookback.Pool do
   # Ecto and DBConnection are optional dependencies of Lookback.
   @compile {:no_warn_undefined, [Ecto.Adapter, DBConnection]}
 
-  @doc "`[{repo, pool_size}]` for the repos in `metrics`, read from each repo's config."
+  @doc """
+  `[{repo, pool_size, event}]` for the repos in `metrics`: the size from each
+  repo's config, and the event under the repo's own telemetry prefix
+  (`[:my_app, :repo, :pool]`), so the charts sit beside its query times.
+  """
   def repos(metrics) do
-    for repo <-
-          metrics |> Enum.flat_map(&(&1.reporter_options[:pool_repos] || [])) |> Enum.uniq(),
-        do: {repo, pool_size(repo)}
+    for m <- metrics,
+        repo <- m.reporter_options[:pool_repos] || [],
+        uniq: true,
+        do: {repo, pool_size(repo), m.event_name}
   end
 
   # Ecto's default when unset is 10; a value passed to start_link is not seen.
@@ -26,10 +31,10 @@ defmodule Lookback.Pool do
   that raises.
   """
   def measure(repos) do
-    for {repo, size} <- repos do
+    for {repo, size, event} <- repos do
       try do
         pools = DBConnection.get_connection_metrics(Ecto.Adapter.lookup_meta(repo).pid)
-        :telemetry.execute([:lookback, :repo, :pool], sample(size, pools), %{repo: inspect(repo)})
+        :telemetry.execute(event, sample(size, pools), %{repo: inspect(repo)})
       catch
         _, _ -> :ok
       end

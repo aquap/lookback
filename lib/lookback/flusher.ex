@@ -150,7 +150,7 @@ defmodule Lookback.Flusher do
   defp pools([]), do: %{}
 
   defp pools(pools),
-    do: %{pool_sizes: Map.new(pools, fn {repo, size} -> {inspect(repo), size} end)}
+    do: %{pool_sizes: Map.new(pools, fn {repo, size, _event} -> {inspect(repo), size} end)}
 
   # The host's release identifier, such as a commit SHA, as a short string.
   defp release(nil), do: nil
