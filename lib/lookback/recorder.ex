@@ -68,7 +68,11 @@ defmodule Lookback.Recorder do
     end
   end
 
-  # A function that is linear through zero in the default key is a unit conversion.
+  # A function that is linear through zero in the default key is a unit
+  # conversion: record the raw integer and scale when rows are built. Calling
+  # the closure per event would cost about 40 ns more per value than Map.get
+  # (measured) and return a float, so about 160 ns per repo query with four
+  # converted summaries (calculated).
   defp probe(fun, key) do
     with ratio when is_number(ratio) and ratio > 0 <- fun.(%{key => 1}),
          true <- fun.(%{key => 2}) == 2 * ratio and fun.(%{key => 0}) == 0 do
