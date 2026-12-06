@@ -1,0 +1,183 @@
+defmodule Lookback.Upgrade do
+  @moduledoc false
+  # In-place migration of series files written by another format version or
+  # with another row layout.
+  #
+  # At boot, plan/3 renames each such file from <id>.lkb to <id>.v<version>.lkb
+  # and the Flusher creates a current <id>.lkb that records from the first
+  # minute. copy/4 then moves one series' old rows into the new file, newest
+  # first, writing only where the new file has no valid row (new rows win),
+  # fsyncs the new file and deletes the old one. A crash mid-copy leaves the
+  # old file, and the next boot copies it again.
+  #
+  # A converter for format version v is a module with:
+  #   header(path) :: {:ok, attrs} | {:error, reason}
+  #   rows(path, attrs, now) :: [{step, t, row}]
+  #   up({attrs, rows}) :: {attrs, rows}   (to version v + 1)
+  # where attrs has :name, :tags, :kind, :unit, :histogram, :created_at and
+  # :definition_hash in the terms of version v + 1 after up/1. The current
+  # version's reader is this module itself, for files whose layout differs.
+
+  alias Lookback.{Header, Row, Store}
+
+  @aside ~r/^(?<id>[0-9a-f]+)\.v(?<version>\d+)\.lkb$/
+
+  @doc """
+  Renames files that need copying, and newer or unconvertible ones, aside.
+  Returns `{jobs, skipped}`: `jobs` are `{id, path, version}` to copy;
+  `skipped` are `{id, reason}` for files left aside uncopied.
+  """
+  def plan(dir, converters) do
+    series = Path.join(dir, "series")
+
+    files =
+      case File.ls(series),
+        do: (
+          {:ok, fs} -> fs
+          _ -> []
+        )
+
+    current =
+      for file <- files,
+          Path.extname(file) == ".lkb",
+          not Regex.match?(@aside, file),
+          id = Path.rootname(file),
+          path = Path.join(series, file),
+          {:aside, version} <- [classify(path)] do
+        aside = Path.join(series, "#{id}.v#{version}.lkb")
+        if File.exists?(aside), do: {id, :conflict}, else: File.rename!(path, aside) && nil
+      end
+
+    asides =
+      for file <- files ++ renamed(series, files),
+          %{"id" => id, "version" => v} <- [Regex.named_captures(@aside, file)],
+          uniq: true,
+          do: {id, Path.join(series, file), String.to_integer(v)}
+
+    {jobs, skipped} = Enum.split_with(asides, fn {_, _, v} -> copyable?(v, converters) end)
+    reason = fn v -> if v > Header.version(), do: :unknown_version, else: :no_converter end
+
+    {jobs, for({id, _, v} <- skipped, do: {id, reason.(v)}) ++ Enum.reject(current, &is_nil/1)}
+  end
+
+  # Files renamed by this call, which the earlier listing did not include.
+  defp renamed(series, files) do
+    case File.ls(series) do
+      {:ok, now} -> now -- files
+      _ -> []
+    end
+  end
+
+  defp copyable?(v, converters),
+    do:
+      v == Header.version() or
+        (v < Header.version() and
+           Enum.all?(v..(Header.version() - 1), &Map.has_key?(converters, &1)))
+
+  # :keep, {:aside, version}, or :keep for a corrupt file, which the header
+  # listing reports.
+  defp classify(path) do
+    with {:ok, fd} <- :file.open(path, [:read, :raw, :binary]),
+         {:ok, bin} <- read_close(fd) do
+      case {Header.peek_version(bin), Header.decode("x", bin)} do
+        {v, {:ok, h}} ->
+          if h.fields == Row.layout(h.kind), do: :keep, else: {:aside, v}
+
+        {v, _} when is_integer(v) ->
+          if v == Header.version(), do: :keep, else: {:aside, v}
+
+        _ ->
+          :keep
+      end
+    else
+      _ -> :keep
+    end
+  end
+
+  defp read_close(fd) do
+    :file.pread(fd, 0, Header.size())
+  after
+    :file.close(fd)
+  end
+
+  @doc "The attributes of an old file's series in current terms, from its header."
+  def header({_id, path, version}, converters) do
+    with {:ok, attrs} <- reader(version, converters).header(path) do
+      {attrs, []} = up({attrs, []}, version, converters)
+      {:ok, attrs}
+    end
+  end
+
+  @doc """
+  Copies one series' old rows into the new file `header`. Rows whose step is
+  not a tier of the new file, or older than that tier's reach, are dropped.
+  """
+  def copy({_id, path, version}, %Header{} = header, dir, converters, now) do
+    conv = reader(version, converters)
+
+    with {:ok, attrs} <- conv.header(path) do
+      {_attrs, rows} = up({attrs, conv.rows(path, attrs, now)}, version, converters)
+
+      writes =
+        for tier <- header.tiers,
+            from = div(now, tier.step) * tier.step - tier.step * (tier.length - 1),
+            have = valid(dir, header, tier.step, from, now),
+            {step, t, row} <- rows,
+            step == tier.step and t >= from and t <= now and not MapSet.member?(have, t),
+            do: {header, step, t, row}
+
+      writes = Enum.sort_by(writes, fn {_, _, t, _} -> -t end)
+
+      with :ok <- Store.File.put(dir, writes),
+           :ok <- sync(Store.File.path(dir, header.id)),
+           do: File.rm(path)
+    end
+  end
+
+  defp valid(dir, header, step, from, now) do
+    for {t, row} <- Store.File.range(dir, header, step, from, now + step),
+        row,
+        into: MapSet.new(),
+        do: t
+  end
+
+  defp sync(path) do
+    with {:ok, fd} <- :file.open(path, [:read, :write, :raw, :binary]) do
+      try do
+        :file.sync(fd)
+      after
+        :file.close(fd)
+      end
+    end
+  end
+
+  defp reader(version, converters),
+    do: if(version == Header.version(), do: __MODULE__, else: Map.fetch!(converters, version))
+
+  defp up(data, version, converters) do
+    Enum.reduce(version..(Header.version() - 1)//1, data, fn v, data -> converters[v].up(data) end)
+  end
+
+  # The current version's reader: a file whose row layout differs.
+
+  @doc false
+  def header(path) do
+    with {:ok, bin} <- File.read(path),
+         {:ok, h} <- Header.decode("old", binary_part(bin, 0, min(byte_size(bin), Header.size()))) do
+      {:ok, Map.from_struct(%{h | id: nil}) |> Map.put(:path, path)}
+    end
+  end
+
+  @doc false
+  def rows(path, attrs, now) do
+    # Store.File reads by id; the old file lives beside the new one.
+    dir = path |> Path.dirname() |> Path.dirname()
+    old = struct!(Header, %{attrs | id: Path.basename(path, ".lkb")} |> Map.delete(:path))
+
+    for tier <- old.tiers,
+        from = div(now, tier.step) * tier.step - tier.step * (tier.length - 1),
+        {t, row} <- Store.File.range(dir, old, tier.step, from, now + tier.step),
+        row,
+        do: {tier.step, t, row}
+  end
+end

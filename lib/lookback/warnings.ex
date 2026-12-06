@@ -22,7 +22,7 @@ defmodule Lookback.Warnings do
       "a metric's definition changed; its old history is kept under the old definition",
     value_clamped: "distribution values fell outside :range; widen :range for that metric",
     series_skipped:
-      "series files could not be read at boot, because they are corrupt or were written by a newer version of Lookback; their history is not shown, and they are deleted only once older than the longest tier, like any series",
+      "series files could not be read at boot, because they are corrupt or were written by a newer version of Lookback (those are set aside as <id>.v<version>.lkb until an upgrade); their history is not shown, and they are deleted once older than the longest tier, like any series",
     events_skipped:
       "events.log has markers that could not be read at boot, usually because their data holds an atom that does not exist yet; those markers are not shown"
   }

@@ -38,7 +38,11 @@ defmodule Lookback.Store.File do
   def headers(dir) do
     case File.ls(Path.join(dir, "series")) do
       {:ok, files} ->
-        for file <- files, Path.extname(file) == ".lkb", do: read_header(dir, Path.rootname(file))
+        # Files set aside for copying (<id>.v<version>.lkb) are not series of their own.
+        for file <- files,
+            Path.extname(file) == ".lkb",
+            not String.contains?(Path.rootname(file), "."),
+            do: read_header(dir, Path.rootname(file))
 
       {:error, _} ->
         []

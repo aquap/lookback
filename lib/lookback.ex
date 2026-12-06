@@ -281,6 +281,14 @@ defmodule Lookback do
   def config(name \\ __MODULE__), do: lookup(name, :config)
 
   @doc false
+  # Whether series `id` still has older history being copied into its file.
+  def copying?(id, name \\ __MODULE__) do
+    :ets.member(table(name), {:copying, id})
+  rescue
+    ArgumentError -> false
+  end
+
+  @doc false
   def headers(name \\ __MODULE__) do
     :ets.select(table(name), [{{{:series, :_}, :"$1"}, [], [:"$1"]}])
   rescue

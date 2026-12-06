@@ -65,6 +65,10 @@ The default directory is `~/.local/share/lookback/<otp_app>`. On a server, a ded
 
 Under `mix test` Lookback keeps rows in memory and writes nothing to disk. A release does not include Mix, so production always uses files.
 
+## Upgrades
+
+A series file records its format version and row layout. After an upgrade that changes either, Lookback sets each older file aside as `<id>.v<version>.lkb` at boot, records into a new file from the first minute, and copies the old rows across in the background (newest first, one series a second, slower while the VM is busy); the page notes when older history is still being copied. Files from a newer version, after a downgrade, wait aside with a warning.
+
 ## Options
 
 All options go in the child spec, for example `{Lookback, path: "/var/lib/lookback"}`.

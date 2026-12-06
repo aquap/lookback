@@ -8,7 +8,7 @@ defmodule Lookback.Flusher do
 
   require Logger
 
-  alias Lookback.{Bucket, Events, Migrations, Recorder, Series, Store, Warnings}
+  alias Lookback.{Bucket, Events, Header, Migrations, Recorder, Series, Store, Upgrade, Warnings}
 
   @tiers [{60, 2_880}, {600, 4_320}, {3_600, 9_600}]
   @grace 2_000
@@ -92,7 +92,10 @@ defmodule Lookback.Flusher do
       no_os_mon: opts[:no_os_mon] == true,
       # The schema_migrations read in flight, and when the last one started.
       migrations: nil,
-      migrations_at: nil
+      migrations_at: nil,
+      # Series files of another version or layout still to copy, and the pause
+      # between two copies.
+      copy: %{jobs: [], pause: 1_000, count: 0, started: nil}
     }
 
     if opts[:ticker] != false, do: schedule_boundary()
@@ -128,6 +131,11 @@ defmodule Lookback.Flusher do
       quiet: quiet(tiers),
       release: release(opts[:release]),
       pools: Keyword.get(opts, :pools, []),
+      ticker?: opts[:ticker] != false,
+      # Converters from older file format versions, by version.
+      converters: Keyword.get(opts, :converters, %{}),
+      run_queue:
+        Keyword.get(opts, :run_queue, fn -> :erlang.statistics(:total_run_queue_lengths) end),
       max_series: Keyword.get(opts, :max_series, 300),
       max_series_per_metric: Keyword.get(opts, :max_series_per_metric, 50),
       repos: if(Keyword.get(opts, :migrations, true), do: Migrations.repos(otp_app), else: [])
@@ -186,6 +194,55 @@ defmodule Lookback.Flusher do
     end)
   end
 
+  @doc false
+  def pace(pause, run_queue) do
+    if run_queue > :erlang.system_info(:schedulers_online),
+      do: min(pause * 2, 60_000),
+      else: max(div(pause, 2), 1_000)
+  end
+
+  # Creates the current file of each series to copy, so it records from the
+  # first minute, and queues the copies. Returns jobs whose old header could
+  # not be read as skipped.
+  defp start_copies(state, jobs) do
+    config = state.config
+
+    {ok, failed} =
+      Enum.split_with(jobs, fn {id, _, _} = job ->
+        :ets.member(state.meta, {:series, id}) or create_current(state, job)
+      end)
+
+    for {id, _, _} <- ok, do: :ets.insert(state.meta, {{:copying, id}, true})
+    if ok != [] and config.ticker?, do: Process.send_after(self(), :copy, 1_000)
+
+    copy = %{state.copy | jobs: ok, started: System.monotonic_time(:millisecond)}
+    {%{state | copy: copy}, for({id, _, _} <- failed, do: {id, :corrupt})}
+  end
+
+  defp create_current(state, {id, _, _} = job) do
+    config = state.config
+
+    with {:ok, attrs} <- Upgrade.header(job, config.converters),
+         header =
+           Header.new(
+             id: id,
+             name: attrs.name,
+             tags: attrs.tags,
+             kind: attrs.kind,
+             unit: attrs.unit,
+             histogram: attrs.histogram,
+             tiers: config.tiers,
+             created_at: attrs.created_at,
+             definition_hash: attrs.definition_hash
+           ),
+         :ok <- Store.File.create(config.dir, header) do
+      :ets.insert(state.meta, {{:series, id}, header})
+      true
+    else
+      _ -> false
+    end
+  end
+
   # Queries per request, when a metric lists the repos' query events.
   defp attach_requests(config) do
     case config.metrics
@@ -211,7 +268,7 @@ defmodule Lookback.Flusher do
     end
 
     {state, log} =
-      case Events.open(dir) do
+      case Events.open(dir, state.config.converters) do
         {:ok, log, skipped} ->
           state = %{state | events_log?: true}
           if skipped > 0, do: warn(state, :events_skipped, %{count: skipped})
@@ -227,12 +284,16 @@ defmodule Lookback.Flusher do
 
     if ephemeral?(dir), do: warn(state, :ephemeral_path, %{path: dir})
 
+    {jobs, aside} = Upgrade.plan(dir, state.config.converters)
     {headers, skipped} = Enum.split_with(Store.File.headers(dir), &match?({:ok, _}, &1))
+    {state, failed} = start_copies(state, jobs)
 
     # A file that cannot be read, or one written by a newer format version,
-    # is left untouched and its history is not shown.
+    # is not shown; one of a newer version waits aside for an upgrade.
+    skipped = Enum.map(skipped, &{elem(&1, 1), elem(&1, 2)}) ++ aside ++ failed
+
     if skipped != [] do
-      reasons = skipped |> Enum.frequencies_by(&elem(&1, 2))
+      reasons = Enum.frequencies_by(skipped, &elem(&1, 1))
       warn(state, :series_skipped, %{count: length(skipped), reasons: reasons})
     end
 
@@ -421,6 +482,47 @@ defmodule Lookback.Flusher do
 
   def handle_info({:migrations_timeout, _ref}, state), do: {:noreply, state}
   def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
+
+  # One series' old rows per message; the pause doubles while the run queue
+  # is longer than the number of schedulers, up to a minute, and halves when
+  # it falls.
+  def handle_info(:copy, %{copy: %{jobs: [{id, _, _} = job | rest]} = copy} = state) do
+    config = state.config
+    [{_, header}] = :ets.lookup(state.meta, {:series, id})
+
+    case Upgrade.copy(job, header, config.dir, config.converters, System.os_time(:second)) do
+      :ok ->
+        :ok
+
+      error ->
+        Logger.warning("Lookback could not copy older history of a series: #{inspect(error)}")
+    end
+
+    :ets.delete(state.meta, {:copying, id})
+
+    copy = %{
+      copy
+      | jobs: rest,
+        count: copy.count + 1,
+        pause: pace(copy.pause, config.run_queue.())
+    }
+
+    cond do
+      rest == [] ->
+        seconds = div(System.monotonic_time(:millisecond) - copy.started, 1_000)
+        Logger.info("Lookback copied older history of #{copy.count} series in #{seconds} s")
+
+      config.ticker? ->
+        Process.send_after(self(), :copy, copy.pause)
+
+      true ->
+        :ok
+    end
+
+    {:noreply, %{state | copy: copy}}
+  end
+
+  def handle_info(:copy, state), do: {:noreply, state}
 
   def handle_info({:handler_error, kind, reason}, state) do
     warn(state, :handler_error, %{error: Exception.format_banner(kind, reason)})

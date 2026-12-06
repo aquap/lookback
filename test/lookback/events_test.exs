@@ -55,7 +55,9 @@ defmodule Lookback.EventsTest do
     assert fp == Events.fingerprint(:lookback)
   end
 
-  test "series files that cannot be read are reported and left in place", %{tmp_dir: dir} do
+  test "series files that cannot be read are reported; a newer version's is set aside", %{
+    tmp_dir: dir
+  } do
     series = Path.join([dir, "lookback", "series"])
     File.mkdir_p!(series)
     newer = Path.join(series, "a.lkb")
@@ -68,7 +70,8 @@ defmodule Lookback.EventsTest do
              Enum.filter(Lookback.warnings(), &(&1.code == :series_skipped))
 
     assert details == %{count: 2, reasons: %{unknown_version: 1, corrupt: 1}}
-    assert File.exists?(newer)
+    refute File.exists?(newer)
+    assert File.exists?(Path.join(series, "a.v99.lkb"))
   end
 
   test "a new :release value is a release even when the code is unchanged", %{tmp_dir: dir} do

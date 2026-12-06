@@ -226,6 +226,8 @@ defmodule Lookback.Page do
               ranked: ranked,
               unit: unit(metric),
               markers: markers,
+              copying:
+                Enum.any?(series.(metric), &Lookback.copying?(&1.id, socket.assigns.lookback)),
               empty: empty(payload, series.(metric))
             })
           )

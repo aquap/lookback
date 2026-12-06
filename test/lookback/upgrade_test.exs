@@ -1,0 +1,186 @@
+defmodule Lookback.UpgradeTest do
+  use ExUnit.Case
+
+  import ExUnit.CaptureLog
+  import Telemetry.Metrics
+
+  alias Lookback.{Flusher, Header, Series}
+  alias Lookback.Store.File, as: Store
+
+  @moduletag :tmp_dir
+
+  # A made-up version 0: the header bytes "LKBK", 0, then the attributes and
+  # rows as one term.
+  defmodule V0 do
+    def write(path, attrs, rows) do
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, [<<"LKBK", 0::little-16>>, :erlang.term_to_binary({attrs, rows})])
+    end
+
+    def header(path), do: with({:ok, {attrs, _}} <- read(path), do: {:ok, attrs})
+    def rows(path, _attrs, _now), do: path |> read() |> elem(1) |> elem(1)
+
+    def up({attrs, rows}),
+      do: {attrs, Enum.map(rows, fn {s, t, r} -> {s, t, Map.put(r, :p999, r.p99)} end)}
+
+    def events(<<bin::binary>>), do: :erlang.binary_to_term(bin)
+
+    defp read(path) do
+      <<"LKBK", 0::little-16, bin::binary>> = File.read!(path)
+      {:ok, :erlang.binary_to_term(bin)}
+    end
+  end
+
+  @tiers [{60, 120}, {600, 144}]
+  @now div(System.os_time(:second), 600) * 600
+
+  defp metric, do: distribution("app.request.duration", unit: {:native, :millisecond})
+
+  defp start(dir, opts \\ []) do
+    start_supervised!(
+      {Lookback,
+       [
+         otp_app: :lookback,
+         path: dir,
+         store: :file,
+         ticker: false,
+         host_metrics: false,
+         tiers: @tiers,
+         metrics: [metric()],
+         converters: %{0 => V0}
+       ]
+       |> Keyword.merge(opts)}
+    )
+
+    :sys.get_state(Flusher.name(Lookback))
+  end
+
+  defp row(p99),
+    do: %{count: 200, sum: 2_000.0, min: 1.0, max: p99, p50: 10.0, p90: 20.0, p99: p99, p999: p99}
+
+  defp series_dir(dir), do: Path.join([dir, "lookback", "series"])
+  defp header, do: Series.header(metric(), %{}, @tiers, @now - 86_400)
+
+  # An old file of the current version whose rows lack p90 and p999.
+  defp write_short_layout(dir, rows) do
+    h = header()
+
+    old =
+      Header.new(
+        h
+        |> Map.from_struct()
+        |> Map.merge(%{fields: h.fields -- [{"p90", :f32}, {"p999", :f32}], tiers: @tiers})
+      )
+
+    app = Path.join(dir, "lookback")
+    :ok = Store.create(app, old)
+    :ok = Store.put(app, for({step, t, r} <- rows, do: {old, step, t, r}))
+    old
+  end
+
+  defp copy_all(state) do
+    for _ <- state.copy.jobs, do: send(Flusher.name(Lookback), :copy)
+    :sys.get_state(Flusher.name(Lookback))
+  end
+
+  defp read(dir, h, step, from, to),
+    do: Store.range(Path.join(dir, "lookback"), h, step, from, to)
+
+  test "a file with another layout is set aside, recording starts in a new file, and its rows are copied with new rows winning",
+       %{tmp_dir: dir} do
+    old =
+      write_short_layout(dir, [
+        {600, @now - 1_200, row(100.0)},
+        {600, @now - 600, row(200.0)},
+        {60, @now - 120, row(300.0)}
+      ])
+
+    state = start(dir)
+    assert File.exists?(Path.join(series_dir(dir), "#{old.id}.v1.lkb"))
+    [{_, new}] = :ets.lookup(state.meta, {:series, old.id})
+    assert new.fields == Lookback.Row.layout(:distribution)
+    assert Lookback.copying?(old.id)
+
+    # The new file already has its own row for one of the old timestamps.
+    :ok = Store.put(Path.join(dir, "lookback"), [{new, 600, @now - 600, row(999.0)}])
+
+    capture_log(fn -> copy_all(state) end)
+    refute File.exists?(Path.join(series_dir(dir), "#{old.id}.v1.lkb"))
+    refute Lookback.copying?(old.id)
+
+    assert [{_, %{p99: 100.0, p90: nil, p999: nil}}, {_, %{p99: 999.0, p90: 20.0}}] =
+             read(dir, new, 600, @now - 1_200, @now)
+
+    assert [{_, %{p99: 300.0}}] = read(dir, new, 60, @now - 120, @now - 60)
+  end
+
+  test "a copy interrupted by a crash is repeated at the next boot", %{tmp_dir: dir} do
+    old = write_short_layout(dir, [{600, @now - 1_200, row(100.0)}])
+    start(dir)
+    # Stopped before the copy ran: the old file is still aside.
+    stop_supervised!(Lookback)
+    assert File.exists?(Path.join(series_dir(dir), "#{old.id}.v1.lkb"))
+
+    state = start(dir)
+    assert [{_, _, 1}] = state.copy.jobs
+    capture_log(fn -> copy_all(state) end)
+    [{_, new}] = :ets.lookup(state.meta, {:series, old.id})
+    assert [{_, %{p99: 100.0}}] = read(dir, new, 600, @now - 1_200, @now - 600)
+    assert File.ls!(series_dir(dir)) == ["#{old.id}.lkb"]
+  end
+
+  test "an older version goes through its converter", %{tmp_dir: dir} do
+    h = header()
+    attrs = Map.take(h, [:name, :tags, :kind, :unit, :histogram, :created_at, :definition_hash])
+
+    V0.write(Path.join(series_dir(dir), "#{h.id}.lkb"), attrs, [
+      {600, @now - 600, Map.delete(row(50.0), :p999)}
+    ])
+
+    state = start(dir)
+    assert [{_, _, 0}] = state.copy.jobs
+    capture_log(fn -> copy_all(state) end)
+    [{_, new}] = :ets.lookup(state.meta, {:series, h.id})
+    assert [{_, %{p99: 50.0, p999: 50.0}}] = read(dir, new, 600, @now - 600, @now)
+  end
+
+  test "a newer version is set aside, not copied, and warned about", %{tmp_dir: dir} do
+    newer = Path.join(series_dir(dir), "abc.lkb")
+    File.mkdir_p!(series_dir(dir))
+    File.write!(newer, <<"LKBK", 7::little-16, 0::size(4_096 * 8)>>)
+
+    state = capture_log(fn -> send(self(), start(dir)) end) && receive(do: (s -> s))
+    assert state.copy.jobs == []
+    assert File.exists?(Path.join(series_dir(dir), "abc.v7.lkb"))
+    assert [%{details: %{reasons: %{unknown_version: 1}}}] = Lookback.warnings()
+  end
+
+  test "the pause doubles while the run queue is long, up to a minute, and halves when it falls" do
+    busy = :erlang.system_info(:schedulers_online) + 1
+    assert Flusher.pace(1_000, busy) == 2_000
+    assert Flusher.pace(40_000, busy) == 60_000
+    assert Flusher.pace(8_000, 0) == 4_000
+    assert Flusher.pace(1_000, 0) == 1_000
+  end
+
+  test "copying uses the injected run queue to pace itself", %{tmp_dir: dir} do
+    write_short_layout(dir, [{600, @now - 600, row(1.0)}])
+    state = start(dir, run_queue: fn -> 1_000_000 end)
+    state = capture_log(fn -> send(self(), copy_all(state)) end) && receive(do: (s -> s))
+    assert state.copy.pause == 2_000
+  end
+
+  test "an older events.log is converted at boot", %{tmp_dir: dir} do
+    app = Path.join(dir, "lookback")
+    File.mkdir_p!(app)
+    events = [{@now - 600, :mark, %{label: "before upgrade"}}]
+
+    File.write!(Lookback.Events.path(app), [
+      <<"LKBE", 0::little-16>>,
+      :erlang.term_to_binary(events)
+    ])
+
+    start(dir)
+    assert {:ok, [{_, :mark, %{label: "before upgrade"}} | _], 0} = Lookback.Events.open(app)
+  end
+end

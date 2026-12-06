@@ -14,13 +14,14 @@ defmodule Lookback.Events do
   def path(dir), do: Path.join(dir, "events.log")
 
   def append(dir, events) do
-    iodata =
-      for event <- events do
-        bin = encode(event)
-        <<byte_size(bin)::little-16, bin::binary, :erlang.crc32(bin)::little-32>>
-      end
+    iodata = Enum.map(events, &record/1)
 
     File.write(path(dir), iodata, [:append, :binary])
+  end
+
+  defp record(event) do
+    bin = encode(event)
+    <<byte_size(bin)::little-16, bin::binary, :erlang.crc32(bin)::little-32>>
   end
 
   defp encode({at, kind, data}), do: :erlang.term_to_binary({at, @kinds[kind], data})
@@ -35,7 +36,7 @@ defmodule Lookback.Events do
   format version, which is left untouched. A log without the header predates
   versioning and is started afresh.
   """
-  def open(dir) do
+  def open(dir, converters \\ %{}) do
     path = path(dir)
 
     case File.read(path) do
@@ -43,14 +44,36 @@ defmodule Lookback.Events do
         {events, skipped} = decode(records, [], 0)
         {:ok, events, skipped}
 
-      {:ok, <<@magic, version::little-16, _::binary>>} ->
-        {:error, {:unknown_version, version}}
+      {:ok, <<@magic, version::little-16, records::binary>>} ->
+        case converters[version] do
+          conv when version < @version and conv != nil -> convert(path, conv.events(records))
+          _ -> {:error, {:unknown_version, version}}
+        end
 
       _absent_or_unversioned ->
         with :ok <- File.write(path, <<@magic, @version::little-16>>),
              :ok <- File.chmod(path, 0o600),
              do: {:ok, [], 0}
     end
+  end
+
+  # An older log, converted to the current format through a temporary file,
+  # fsync and rename, so a crash leaves either the old log or the new one.
+  defp convert(path, events) do
+    tmp = path <> ".tmp"
+    bin = IO.iodata_to_binary([<<@magic, @version::little-16>> | Enum.map(events, &record/1)])
+
+    with :ok <- File.write(tmp, bin),
+         :ok <- File.chmod(tmp, 0o600),
+         {:ok, fd} <- :file.open(tmp, [:read, :raw]),
+         :ok <-
+           (try do
+              :file.sync(fd)
+            after
+              :file.close(fd)
+            end),
+         :ok <- File.rename(tmp, path),
+         do: {:ok, events, 0}
   end
 
   @doc "Reads the log's events without creating or changing it; `[]` when unreadable."

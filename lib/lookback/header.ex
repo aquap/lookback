@@ -82,6 +82,10 @@ defmodule Lookback.Header do
     <<body::binary, 0::size((@size - byte_size(body)) * 8)>>
   end
 
+  @doc "The format version of a header, or nil when it is not one."
+  def peek_version(<<"LKBK", version::little-16, _::binary>>), do: version
+  def peek_version(_bin), do: nil
+
   @doc "Decodes a header; returns `{:ok, header}` or `{:error, reason}`."
   def decode(id, <<"LKBK", @version::little-16, kind::8, rest::binary>> = bin) do
     with {:ok, kind} <- kind(kind),
