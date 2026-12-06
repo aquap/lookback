@@ -69,7 +69,7 @@ defmodule Lookback.Query do
         shift -> Chart.compared(config, headers, from, to, now, shift, total: total?)
       end
 
-    col = Lookback.Page.rank_column(payload)
+    col = Chart.rank_column(payload)
     paired? = payload.step != payload.tier
     old = Map.new((payload[:compare] || %{series: []}).series, &{&1.label, &1})
     by_label = Map.new(headers, &{label(&1.tags), [&1]})

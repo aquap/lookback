@@ -86,4 +86,66 @@ defmodule Lookback.ChartTest do
              col
            ) == 1.0
   end
+
+  describe "pure functions on a payload" do
+    alias Lookback.Chart
+
+    defp series(label, tags, count, cols),
+      do: %{label: label, tags: tags, count: count, sum: nil, cols: cols}
+
+    test "choose keeps all plus the top ranked, in rank order, or the chosen labels" do
+      p = %{
+        kind: :counter,
+        step: 60,
+        tier: 60,
+        columns: [:count],
+        series:
+          [series("all", %{}, 60, %{count: [60]})] ++
+            for(n <- 1..12, do: series("r#{n}", %{"route" => "r#{n}"}, n, %{count: [n]}))
+      }
+
+      {chosen, ranked} = Chart.choose(p, nil, "none")
+      assert hd(ranked) == "all"
+      assert Enum.map(chosen.series, & &1.label) == ~w(all r12 r11 r10 r9 r8 r7 r6 r5 r4)
+      {chosen, _} = Chart.choose(p, ["r1", "r12"], "none")
+      assert Enum.map(chosen.series, & &1.label) == ~w(r12 r1)
+    end
+
+    test "measure keeps each series' chosen column and marks sparse ones" do
+      p = %{
+        kind: :distribution,
+        columns: [:p50, :p99],
+        series: [
+          series("a", %{}, 1, %{p50: [1.0, 2.0], p99: [5.0, nil]}),
+          series("b", %{}, 1, %{p50: [3.0], p99: [nil]})
+        ]
+      }
+
+      [a, b] = Chart.measure(p, %{"a" => "p50"}).series
+      assert %{measure: :p50, cols: %{p50: _}, stats: %{"p50" => [2.0, 2.0]}} = a
+      assert %{measure: :p99, sparse: true, available: ["p50"]} = b
+    end
+
+    test "share divides by the counts of the basis per route" do
+      p = %{
+        series: [
+          series("r 5xx", %{"route" => "r", "status_class" => "5xx"}, 2, %{}),
+          series("r 4xx", %{"route" => "r", "status_class" => "4xx"}, 2, %{})
+        ]
+      }
+
+      metric = counter("phoenix.router_dispatch.exception.count", tags: [:route, :status_class])
+
+      counts = fn
+        {_, "5xx"} -> %{"r" => 2}
+        [_, _, :sent_5xx, _] -> %{"r" => 1}
+        [_, _, :stop, _] -> %{"r" => 4}
+        [_, _, :exception, _] -> %{"r" => 4}
+      end
+
+      shared = Chart.share(p, Lookback.Metrics.share(metric), counts)
+      assert shared.share_label == "5xx share"
+      assert Enum.map(shared.series, & &1.share) == [3 / 8, nil]
+    end
+  end
 end

@@ -159,6 +159,42 @@ defmodule Lookback.Metrics do
 
   def status_class(metadata), do: Map.put(metadata, :status_class, "unknown")
 
+  @router [:phoenix, :router_dispatch]
+
+  @doc """
+  What a counter's window share divides by. `:total` for status classes:
+  each class over all requests. For a route counter of router_dispatch,
+  `%{label, class, of, over}`: per route, the summed counts of `of` over the
+  summed counts of `over`, shown on rows of status class `class` (any when
+  `nil`). `:self` is the row's own count; `{name, class}` counts only series
+  of that status class. A route's requests are its completed requests (the
+  latency distribution's count) plus its exceptions, since a request that
+  raises emits no router_dispatch.stop. `nil` for other metrics.
+  """
+  def share(metric) do
+    counter? = Lookback.Series.kind(metric) == :counter
+    over = [@router ++ [:stop, :duration], @router ++ [:exception, :count]]
+
+    cond do
+      counter? and metric.tags == [:status_class] ->
+        :total
+
+      counter? and :route in metric.tags and Enum.take(metric.event_name, 2) == @router ->
+        case metric.name do
+          # Raised 5xx exceptions plus sent 5xx responses: one 5xx share per route.
+          [_, _, name, :count] when name in [:exception, :sent_5xx] ->
+            of = [{@router ++ [:exception, :count], "5xx"}, @router ++ [:sent_5xx, :count]]
+            %{label: "5xx share", class: "5xx", of: of, over: over}
+
+          _ ->
+            %{label: "share", class: nil, of: [:self], over: over}
+        end
+
+      true ->
+        nil
+    end
+  end
+
   @doc """
   `tag_values` for the exceptions counter: the status class the exception
   maps to, so a missing record (404) is told apart from a real 500. A

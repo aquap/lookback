@@ -236,4 +236,133 @@ defmodule Lookback.Chart do
       vs -> Enum.sum(vs) / length(vs)
     end
   end
+
+  @doc """
+  Puts each series' window share. `basis` comes from `Lookback.Metrics.share/1`;
+  `counts` takes a metric name, or `{name, status_class}`, and returns its
+  window counts by route.
+  """
+  def share(payload, nil, _counts), do: payload
+
+  def share(payload, :total, _counts) do
+    total = Enum.sum(for s <- payload.series, s.label != "all", do: s.count || 0)
+
+    payload
+    |> Map.put(:total, total)
+    |> put_shares(fn s -> s.label != "all" && {s.count, total} end)
+  end
+
+  def share(payload, %{label: label, class: class, of: of, over: over}, counts) do
+    sum = fn names, s, route ->
+      Enum.sum(
+        for n <- names, do: if(n == :self, do: s.count || 0, else: Map.get(counts.(n), route, 0))
+      )
+    end
+
+    payload
+    |> Map.put(:share_label, label)
+    |> put_shares(fn s ->
+      route = s.tags["route"]
+
+      route && (class == nil or s.tags["status_class"] in [nil, class]) &&
+        {sum.(of, s, route), sum.(over, s, route)}
+    end)
+  end
+
+  defp put_shares(payload, fraction) do
+    update_in(payload.series, fn series ->
+      for s <- series do
+        share =
+          case fraction.(s) do
+            {n, d} when is_integer(n) and is_integer(d) and d > 0 -> n / d
+            _ -> nil
+          end
+
+        Map.put(s, :share, share)
+      end
+    end)
+  end
+
+  # By default "all" plus the highest ranked, up to 10 lines.
+  @shown 10
+
+  # Default measure per kind on charts with several series; series rank by it.
+  @default_measure %{distribution: "p99", summary: "mean", last_value: "last"}
+
+  @doc """
+  Keeps the `chosen` labels, or "all" and the top ranked when `nil`, in rank
+  order. Returns `{payload, ranked labels}`.
+  """
+  def choose(payload, chosen, compare) do
+    ranked = payload |> rank(rank_column(payload)) |> Enum.map(& &1.label)
+    chosen = chosen || Enum.take(ranked, @shown)
+    order = ranked |> Enum.with_index() |> Map.new()
+
+    keep =
+      &(&1
+        |> Enum.filter(fn s -> s.label in chosen end)
+        |> Enum.sort_by(fn s -> order[s.label] end))
+
+    payload =
+      payload
+      |> Map.update!(:series, keep)
+      |> Map.put(:rank, rank_name(payload, compare))
+      |> then(fn p -> if p[:compare], do: update_in(p.compare.series, keep), else: p end)
+
+    {payload, ranked}
+  end
+
+  @doc """
+  The kind's default measure column. Series rank by it, so rows keep their
+  place when one of them switches measure.
+  """
+  def rank_column(payload) do
+    Enum.find(
+      payload.columns,
+      hd(payload.columns),
+      &(Atom.to_string(&1) == @default_measure[payload.kind])
+    )
+  end
+
+  @doc """
+  With several series each row keeps one measure: from `chosen` (label, or
+  `"*"` for all, to measure name), else the kind's default. A measure a series
+  has no value for in the window is unavailable for it; a series with values
+  in other measures but none in its chosen one is sparse.
+  """
+  def measure(%{series: [_, _ | _], columns: [_, _ | _] = columns} = payload, chosen) do
+    default = @default_measure[payload.kind]
+    has? = fn s, c -> Enum.any?(s.cols[c], &(&1 != nil)) end
+
+    keep = fn series ->
+      for s <- series do
+        name = Map.get(chosen, s.label, Map.get(chosen, "*", default))
+        col = Enum.find(columns, hd(columns), &(Atom.to_string(&1) == name))
+        available = for c <- columns, has?.(s, c), do: Atom.to_string(c)
+
+        stats =
+          Map.new(columns, fn c ->
+            case Enum.reject(s.cols[c], &is_nil/1) do
+              [] -> {Atom.to_string(c), nil}
+              vs -> {Atom.to_string(c), [List.last(vs), Enum.max(vs)]}
+            end
+          end)
+
+        %{s | cols: Map.take(s.cols, [col])}
+        |> Map.merge(%{
+          measure: col,
+          available: available,
+          stats: stats,
+          sparse: available != [] and not has?.(s, col)
+        })
+      end
+    end
+
+    payload
+    |> Map.merge(%{measures: Enum.map(columns, &Atom.to_string/1), default: default})
+    |> Map.update!(:series, keep)
+    |> then(fn p -> if p[:compare], do: update_in(p.compare.series, keep), else: p end)
+  end
+
+  def measure(payload, _chosen), do: payload
 end
