@@ -176,7 +176,7 @@ defmodule Lookback.Store.File do
   end
 
   defp decode(bin, header, row_size, from, step) do
-    rows = for <<row::binary-size(row_size) <- bin>>, do: row
+    rows = for <<row::binary-size(^row_size) <- bin>>, do: row
 
     for {row, i} <- Enum.with_index(rows) do
       t = from + i * step

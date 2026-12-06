@@ -68,7 +68,7 @@ defmodule Lookback.Row do
     body_size = byte_size(bin) - 4
 
     case bin do
-      <<body::binary-size(body_size), crc::little-32>> ->
+      <<body::binary-size(^body_size), crc::little-32>> ->
         if :erlang.crc32(body) == crc, do: decode_body(kind, layout, body, t)
 
       _ ->
@@ -108,10 +108,10 @@ defmodule Lookback.Row do
 
   defp decode_value(type, bin) do
     bits = if type == :f32, do: 32, else: 64
-    <<raw::binary-size(div(bits, 8)), rest::binary>> = bin
+    <<raw::binary-size(div(^bits, 8)), rest::binary>> = bin
 
     case raw do
-      <<v::float-little-size(bits)>> -> {v, rest}
+      <<v::float-little-size(^bits)>> -> {v, rest}
       _nan_or_inf -> {nil, rest}
     end
   end

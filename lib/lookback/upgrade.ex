@@ -45,7 +45,13 @@ defmodule Lookback.Upgrade do
           path = Path.join(series, file),
           {:aside, version} <- [classify(path, tiers, offset)] do
         aside = Path.join(series, "#{id}.v#{version}.lkb")
-        if File.exists?(aside), do: {id, :conflict}, else: File.rename!(path, aside) && nil
+
+        if File.exists?(aside) do
+          {id, :conflict}
+        else
+          File.rename!(path, aside)
+          nil
+        end
       end
 
     asides =

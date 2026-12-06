@@ -107,11 +107,11 @@ defmodule Lookback.Header do
          <<n::little-16, unit::binary-size(n), rest::binary>> <- rest,
          <<min::float-little-64, gamma::float-little-64, buckets::little-16, n::8, rest::binary>> <-
            rest,
-         <<tiers::binary-size(n * 18), n::8, rest::binary>> <- rest,
+         <<tiers::binary-size(^n * 18), n::8, rest::binary>> <- rest,
          {:ok, fields, rest} <- fields(n, rest, []),
          <<created_at::little-signed-64, hash::binary-size(32), offset::little-signed-32,
            crc::little-32, tail::binary>> <- rest,
-         <<body::binary-size(@size - byte_size(tail) - 4), _::binary>> <- bin,
+         <<body::binary-size(@size - byte_size(^tail) - 4), _::binary>> <- bin,
          true <- :erlang.crc32(body) == crc,
          {name, tags} <- :erlang.binary_to_term(identity, [:safe]) do
       {:ok,
