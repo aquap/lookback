@@ -19,6 +19,8 @@ On the **vm** tab:
 
 ## Reading the pool charts
 
+Charts: `lookback.repo.pool.busy` (top) and `lookback.repo.pool.queue` (bottom) on the **lookback** tab, range **7d**.
+
 ![Busy connections and waiting callers over 7 days, with the pool size in the release tooltip](images/06-pool-busy-and-queue.png)
 
 1. Busy connections reach nearly 10 at a weekday peak.

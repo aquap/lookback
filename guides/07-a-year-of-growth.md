@@ -14,6 +14,8 @@ To compare a month with the same month last year, set the range to **30d** and c
 
 ## What it looks like
 
+Chart: the requests half of `phoenix.endpoint.stop.count` on the **phoenix** tab, range **13mo**.
+
 ![Requests over 13 months, growing through the year, with only the first and last release labelled](images/07-requests-13-months.png)
 
 1. The first release in view keeps its label.

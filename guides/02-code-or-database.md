@@ -18,11 +18,15 @@ Keep compare on **week** and the range around the release.
 
 ## Reading the charts
 
+Chart: `phoenix.request.queries` (queries per request, by route) on the **phoenix** tab, range **7d**, compare **week**.
+
 ![Queries per request by route over 7 days; /feed rises tenfold after a release](images/02-queries-per-request.png)
 
 1. The release marker.
 2. `/feed` after the release. The line is the p99: before the release, 99% of `/feed` requests ran 10 queries or fewer, and afterwards 100 or fewer. In the table, the mean column shows that the typical `/feed` request now runs 40 queries. A tenfold rise in queries for the same page usually means an N+1, where the page loads a list and then runs one more query for each item in it.
 3. `/feed`'s row, ranked first by change against the week before; the other routes have not moved.
+
+Chart: `my_app.repo.query.query_time` (query time, by table) on the **my_app** tab, range **7d**.
 
 ![Query time by table over 7 days; one table rises at a migration marker](images/02-query-time-by-table.png)
 

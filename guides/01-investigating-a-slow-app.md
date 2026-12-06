@@ -12,6 +12,8 @@ The chart draws each route's p99 by default. The radio buttons in each table row
 
 ## What it looks like
 
+Chart: `phoenix.router_dispatch.stop.duration` (latency per route) on the **phoenix** tab, range **7d**, compare **week**.
+
 ![Route latency over 7 days compared with the week before; /feed triples after a release and ranks first](images/01-route-latency-vs-week.png)
 
 1. The release where `/feed` steps up. Hover for the release identifier and time.

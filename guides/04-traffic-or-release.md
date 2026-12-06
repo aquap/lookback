@@ -12,6 +12,8 @@ On the **phoenix** tab, set the range to **7d** and compare to **week**. Read th
 
 ## What it looks like
 
+Charts: the requests half of `phoenix.endpoint.stop.count` (top) and `phoenix.router_dispatch.stop.duration` (latency per route, bottom, with its table) on the **phoenix** tab, range **7d**, compare **week**.
+
 ![Requests and route latency over 7 days compared with the week before; every route rises with traffic after a release a day earlier](images/04-traffic-vs-week.png)
 
 1. The release marker.

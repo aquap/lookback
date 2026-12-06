@@ -10,6 +10,8 @@ These charts are last values sampled every 10 seconds. Each stored row keeps the
 
 ## What it looks like
 
+Chart: `vm.memory.total` on the **vm** tab, range **90d**.
+
 ![BEAM memory over 90 days: a sawtooth whose troughs rise after each restart](images/05-memory-sawtooth-90d.png)
 
 1. A restart, where memory drops back.

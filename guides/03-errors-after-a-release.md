@@ -17,12 +17,16 @@ To count an incident, drag across the chart to zoom into it. Every total and sha
 
 ## What it looks like
 
+Chart: the errors half of `phoenix.endpoint.stop.count` (requests by status class) on the **phoenix** tab, range **7d**.
+
 ![Errors chart with the share of 4xx and 5xx in its caption, and a 5xx rise between two release markers](images/03-errors-and-share.png)
 
 1. The caption gives the share of requests that failed in the window.
 2. The 5xx rise.
 3. The release that introduced it.
 4. The fix release, after which 5xx falls back to its usual level.
+
+Chart: `phoenix.router_dispatch.exception.count` (exceptions per route and status class) on the **phoenix** tab, range **7d**, compare **week**.
 
 ![Exceptions by route, with the 5xx share column and "new" in the vs week column](images/03-exceptions-by-route.png)
 
