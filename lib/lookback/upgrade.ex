@@ -1,7 +1,7 @@
 defmodule Lookback.Upgrade do
   @moduledoc false
-  # In-place migration of series files written by another format version or
-  # with another row layout.
+  # In-place migration of series files written by another format version,
+  # with another row layout, or with another tier schedule.
   #
   # At boot, plan/3 renames each such file from <id>.lkb to <id>.v<version>.lkb
   # and the Flusher creates a current <id>.lkb that records from the first
@@ -27,7 +27,7 @@ defmodule Lookback.Upgrade do
   Returns `{jobs, skipped}`: `jobs` are `{id, path, version}` to copy;
   `skipped` are `{id, reason}` for files left aside uncopied.
   """
-  def plan(dir, converters) do
+  def plan(dir, converters, tiers) do
     series = Path.join(dir, "series")
 
     files =
@@ -43,7 +43,7 @@ defmodule Lookback.Upgrade do
           not Regex.match?(@aside, file),
           id = Path.rootname(file),
           path = Path.join(series, file),
-          {:aside, version} <- [classify(path)] do
+          {:aside, version} <- [classify(path, tiers)] do
         aside = Path.join(series, "#{id}.v#{version}.lkb")
         if File.exists?(aside), do: {id, :conflict}, else: File.rename!(path, aside) && nil
       end
@@ -76,12 +76,13 @@ defmodule Lookback.Upgrade do
 
   # :keep, {:aside, version}, or :keep for a corrupt file, which the header
   # listing reports.
-  defp classify(path) do
+  defp classify(path, tiers) do
     with {:ok, fd} <- :file.open(path, [:read, :raw, :binary]),
          {:ok, bin} <- read_close(fd) do
       case {Header.peek_version(bin), Header.decode("x", bin)} do
         {v, {:ok, h}} ->
-          if h.fields == Row.layout(h.kind), do: :keep, else: {:aside, v}
+          same = h.fields == Row.layout(h.kind) and Enum.map(h.tiers, &{&1.step, &1.length}) == tiers
+          if same, do: :keep, else: {:aside, v}
 
         {v, _} when is_integer(v) ->
           if v == Header.version(), do: :keep, else: {:aside, v}

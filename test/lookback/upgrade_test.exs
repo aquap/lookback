@@ -114,6 +114,34 @@ defmodule Lookback.UpgradeTest do
     assert [{_, %{p99: 300.0}}] = read(dir, new, 60, @now - 120, @now - 60)
   end
 
+  test "a file with another tier schedule is copied into the new schedule, dropping rows beyond the new reach",
+       %{tmp_dir: dir} do
+    h = header()
+    app = Path.join(dir, "lookback")
+    :ok = Store.create(app, h)
+
+    :ok =
+      Store.put(app, [
+        {h, 60, @now - 3_600, row(1.0)},
+        {h, 60, @now - 120, row(2.0)},
+        {h, 600, @now - 1_200, row(3.0)}
+      ])
+
+    tiers = [{60, 30}, {600, 144}, {3_600, 48}]
+    state = start(dir, tiers: tiers)
+    assert [{_, _, 1}] = state.copy.jobs
+    capture_log(fn -> copy_all(state) end)
+    [{_, new}] = :ets.lookup(state.meta, {:series, h.id})
+    assert Enum.map(new.tiers, &{&1.step, &1.length}) == tiers
+    assert [{_, %{p99: 2.0}}] = read(dir, new, 60, @now - 1_740, @now) |> Enum.filter(&elem(&1, 1))
+    assert [{_, %{p99: 3.0}}] = read(dir, new, 600, @now - 1_200, @now - 600)
+    assert File.ls!(series_dir(dir)) == ["#{h.id}.lkb"]
+
+    # The same schedule at the next boot copies nothing.
+    stop_supervised!(Lookback)
+    assert start(dir, tiers: tiers).copy.jobs == []
+  end
+
   test "a copy interrupted by a crash is repeated at the next boot", %{tmp_dir: dir} do
     old = write_short_layout(dir, [{600, @now - 1_200, row(100.0)}])
     start(dir)

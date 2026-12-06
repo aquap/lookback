@@ -286,7 +286,7 @@ defmodule Lookback.Flusher do
 
     if Lookback.Ephemeral.path?(dir), do: warn(state, :ephemeral_path, %{path: dir})
 
-    {jobs, aside} = Upgrade.plan(dir, state.config.converters)
+    {jobs, aside} = Upgrade.plan(dir, state.config.converters, state.config.tiers)
     {headers, skipped} = Enum.split_with(Store.File.headers(dir), &match?({:ok, _}, &1))
     {state, failed} = start_copies(state, jobs)
 

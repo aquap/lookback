@@ -131,7 +131,7 @@ Under `mix test`, Lookback keeps rows in memory and writes nothing to disk. A re
 {Lookback, tiers: [{60, 2_880}, {600, 1_008}]}
 ```
 
-The longest tier also sets when a file that has gone unwritten is deleted, and the second-coarsest sets how long a quiet series keeps its place under the series limits. A new schedule applies to series created after the change; existing files keep the schedule they were created with.
+The longest tier also sets when a file that has gone unwritten is deleted, and the second-coarsest sets how long a quiet series keeps its place under the series limits. After a schedule change, each existing series records into a new file from the first minute, and its old rows are copied across in the background, about one series a second. Rows older than a shortened tier's reach are dropped, as are rows of a step the new schedule no longer has; a new coarser step starts empty.
 
 ## Upgrades
 
@@ -147,7 +147,7 @@ All options go in the child spec, for example `{Lookback, path: "/var/lib/lookba
 | `:metrics` | `Lookback.Metrics.default/0` | `Telemetry.Metrics` definitions to record |
 | `:max_series` | 300 | Series limit across all metrics |
 | `:max_series_per_metric` | 50 | Tag combinations per metric before the rest fold into "other"; routes, methods and status classes are exempt |
-| `:tiers` | see Changing retention | `[{step_seconds, rows}, ...]`; applies to series created after the change |
+| `:tiers` | see Changing retention | `[{step_seconds, rows}, ...]`; existing series are copied into a new schedule |
 | `:host_metrics` | `true` | Record CPU, memory and disk through `:os_mon` |
 | `:migrations` | `true` | Mark migrations from each repo's `schema_migrations` |
 | `:store` | `:file`, or `:memory` under `mix test` | Where rows are kept |
