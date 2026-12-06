@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Oldest supported, and latest.
+          - {otp: "27.3", elixir: "1.18.4"}
+          - {otp: "28", elixir: "1.20", latest: true}
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ matrix.otp }}
+          elixir-version: ${{ matrix.elixir }}
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: mix-${{ runner.os }}-otp${{ matrix.otp }}-ex${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
+
+      - uses: actions/setup-node@v4
+        if: matrix.latest
+        with:
+          node-version: "22"
+
+      - run: mix deps.get
+      - run: mix format --check-formatted
+        if: matrix.latest
+      - run: mix compile --warnings-as-errors
+      - run: mix test
+
+      # Shared runners are noisy: perf reports here, budgets are enforced locally.
+      - run: mix test --only perf
+        continue-on-error: true
+
+      - if: matrix.latest
+        run: npm install --prefix test/browser playwright@1 && npx --prefix test/browser playwright install --with-deps chromium
+      - if: matrix.latest
+        run: NODE_PATH=test/browser/node_modules mix test --only browser
