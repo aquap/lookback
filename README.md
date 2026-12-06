@@ -148,7 +148,7 @@ All options go in the child spec, for example `{Lookback, path: "/var/lib/lookba
 | `:max_series` | 300 | Series limit across all metrics |
 | `:max_series_per_metric` | 50 | Tag combinations per metric before the rest fold into "other"; routes, methods and status classes are exempt |
 | `:tiers` | see Changing retention | `[{step_seconds, rows}, ...]`; existing series are copied into a new schedule |
-| `:timezone` | UTC | IANA zone such as `"Asia/Kolkata"`; buckets follow its standard offset, so hours start on the local hour, and at 13 months each chart point is one day from local midnight. Changing it copies existing series onto the new grid in the background, moving each hourly row by up to 30 minutes. Needs the host to configure a time zone database (for example tzdata); without one Lookback logs a warning and uses UTC |
+| `:timezone` | UTC | IANA zone such as `"Asia/Kolkata"`; buckets follow its standard offset, so hours start on the local hour, and at 13 months each chart point is one day from local midnight. Changing it copies existing series onto the new grid in the background, moving each row to the new bucket that holds its start (an hourly row moves by under an hour). Needs the host to configure a time zone database (for example tzdata); without one Lookback logs a warning and uses UTC |
 | `:host_metrics` | `true` | Record CPU, memory and disk through `:os_mon` |
 | `:migrations` | `true` | Mark migrations from each repo's `schema_migrations` |
 | `:store` | `:file`, or `:memory` under `mix test` | Where rows are kept |
