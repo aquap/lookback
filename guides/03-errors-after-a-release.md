@@ -1,6 +1,6 @@
 # Error rate comparison
 
-A release has gone out and something might be failing. We're checking whether requests are failing, how many, and on which route.
+A release has gone out and something might be failing. We need to check whether requests are failing, and if so, how many, and on which routes.
 
 ## Where to look
 
