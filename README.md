@@ -28,7 +28,7 @@ Lookback keeps 13 months of Phoenix LiveDashboard metrics on local disk and adds
      additional_pages: [lookback: Lookback.Page]
    ```
 
-A Lookback failure never stops the application. If it cannot start, it logs why and the application boots without it.
+A Lookback failure never stops the application. If it can't start, it logs why and the application boots without it.
 
 ## What it records
 

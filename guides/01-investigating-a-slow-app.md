@@ -30,7 +30,7 @@ Without compare, the table ranks routes by total time spent in them over the win
 
 ## What Lookback can't tell you
 
-It cannot tell you which users were affected, since it has no notion of users. It also cannot tell you why the route is slower. For that, go to [Code or database regression?](02-code-or-database.md).
+It can't tell you which users were affected, since it has no notion of users. It also can't tell you why the route is slower. For that, go to [Code or database regression?](02-code-or-database.md).
 
 ## From code
 
