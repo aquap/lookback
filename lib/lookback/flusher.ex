@@ -198,8 +198,17 @@ defmodule Lookback.Flusher do
 
     if ephemeral?(dir), do: warn(state, :ephemeral_path, %{path: dir})
 
+    {headers, skipped} = Enum.split_with(Store.File.headers(dir), &match?({:ok, _}, &1))
+
+    # A file that cannot be read, or one written by a newer format version,
+    # is left untouched and its history is not shown.
+    if skipped != [] do
+      reasons = skipped |> Enum.frequencies_by(&elem(&1, 2))
+      warn(state, :series_skipped, %{count: length(skipped), reasons: reasons})
+    end
+
     seen =
-      for {:ok, header} <- Store.File.headers(dir), into: %{} do
+      for {:ok, header} <- headers, into: %{} do
         :ets.insert(state.meta, {{:series, header.id}, header})
         {header.id, mtime(Store.File.path(dir, header.id))}
       end

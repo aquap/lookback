@@ -1,7 +1,7 @@
 defmodule Lookback.Row do
   @moduledoc false
   # One bucket on disk:
-  #   t :: i64 | payload | coverage :: u8 | padding | crc32 :: u32
+  #   t :: i64 | payload | coverage :: u16 | padding | crc32 :: u32
   # Little-endian, sized to a multiple of 8. The CRC covers everything before it.
   # A missing value is written as NaN and decoded as nil.
 
@@ -18,7 +18,7 @@ defmodule Lookback.Row do
   def kinds, do: @kinds
   def fields(kind), do: Keyword.keys(@fields[kind])
 
-  def size(kind), do: pad_to_8(8 + payload_size(kind) + 1 + 4)
+  def size(kind), do: pad_to_8(8 + payload_size(kind) + 2 + 4)
 
   defp payload_size(kind),
     do: @fields[kind] |> Keyword.values() |> Enum.map(&bits/1) |> Enum.sum() |> div(8)
@@ -29,12 +29,12 @@ defmodule Lookback.Row do
   defp pad_to_8(n), do: n + rem(8 - rem(n, 8), 8)
 
   @doc "Encodes the row for bucket `t`; `row` maps field names to numbers or nil."
-  def encode(kind, t, row, coverage) when coverage in 0..255 do
+  def encode(kind, t, row, coverage) when coverage in 0..65_535 do
     payload =
       for {field, type} <- @fields[kind], into: <<>>, do: encode_value(type, Map.get(row, field))
 
-    pad = size(kind) - 8 - byte_size(payload) - 1 - 4
-    body = <<t::little-signed-64, payload::binary, coverage::8, 0::size(pad * 8)>>
+    pad = size(kind) - 8 - byte_size(payload) - 2 - 4
+    body = <<t::little-signed-64, payload::binary, coverage::little-16, 0::size(pad * 8)>>
     <<body::binary, :erlang.crc32(body)::little-32>>
   end
 
@@ -52,7 +52,7 @@ defmodule Lookback.Row do
   end
 
   defp decode_body(kind, <<t::little-signed-64, rest::binary>>, t) do
-    {row, <<coverage::8, _pad::binary>>} =
+    {row, <<coverage::little-16, _pad::binary>>} =
       Enum.reduce(@fields[kind], {%{}, rest}, fn {field, type}, {row, bin} ->
         {value, bin} = decode_value(type, bin)
         {Map.put(row, field, value), bin}

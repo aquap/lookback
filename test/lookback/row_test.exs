@@ -16,13 +16,13 @@ defmodule Lookback.RowTest do
           kind <- member_of(Row.kinds()),
           row <- row(kind),
           t <- integer(),
-          cov <- integer(0..255)
+          cov <- integer(0..65_535)
         ) do
       {kind, row, t, cov}
     end
   end
 
-  test "row sizes are multiples of 8" do
+  test "row sizes are multiples of 8, unchanged by the 16-bit coverage field" do
     assert Map.new(Row.kinds(), &{&1, Row.size(&1)}) ==
              %{counter: 24, sum: 24, last_value: 40, summary: 48, distribution: 64}
   end

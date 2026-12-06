@@ -52,6 +52,22 @@ defmodule Lookback.EventsTest do
     assert fp == Events.fingerprint(:lookback)
   end
 
+  test "series files that cannot be read are reported and left in place", %{tmp_dir: dir} do
+    series = Path.join([dir, "lookback", "series"])
+    File.mkdir_p!(series)
+    newer = Path.join(series, "a.lkb")
+    File.write!(newer, <<"LKBK", 99::little-16, 0::size(4096 * 8)>>)
+    File.write!(Path.join(series, "b.lkb"), "junk")
+
+    capture_log(fn -> start(dir) end)
+
+    assert [%{code: :series_skipped, details: details}] =
+             Enum.filter(Lookback.warnings(), &(&1.code == :series_skipped))
+
+    assert details == %{count: 2, reasons: %{unknown_version: 1, corrupt: 1}}
+    assert File.exists?(newer)
+  end
+
   test "marks and warnings are appended", %{tmp_dir: dir} do
     start(dir)
     Lookback.mark(String.duplicate("x", 300), %{by: "ops"})

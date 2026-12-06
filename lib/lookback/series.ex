@@ -24,10 +24,12 @@ defmodule Lookback.Series do
 
   def histogram(_metric), do: nil
 
+  # The file format version is not part of it, so a format migration keeps
+  # each series' id and file.
   def definition_hash(metric) do
     term =
       {name(metric), kind(metric), Enum.sort(metric.tags), to_string(metric.unit),
-       histogram(metric), Header.version()}
+       histogram(metric)}
 
     :crypto.hash(:sha256, :erlang.term_to_binary(term))
   end
