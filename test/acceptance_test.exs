@@ -144,7 +144,16 @@ defmodule Lookback.AcceptanceTest do
 
     for n <- 1..12 do
       History.write(Lookback, metric, %{route: "/r#{n}"}, 600, (now - 7 * @day)..now, fn _ ->
-        %{count: 600, sum: 0.0, min: 1.0, max: 99.0, p50: 1.0, p90: 5.0, p99: n * 1.0, p999: 99.0}
+        %{
+          count: 600,
+          sum: n * 600.0,
+          min: 1.0,
+          max: 99.0,
+          p50: 1.0,
+          p90: 5.0,
+          p99: n * 1.0,
+          p999: 99.0
+        }
       end)
     end
 
@@ -172,6 +181,70 @@ defmodule Lookback.AcceptanceTest do
     # 600 samples per 10-minute row; a 7-day window starts on a bucket boundary.
     assert %{count: count} = Enum.find(mixed.series, &(&1.label == "/r2"))
     assert rem(count, 600) == 0 and count >= 7 * 144 * 600
+  end
+
+  test "series rank by total time, or with compare by change, with every vs figure shown" do
+    now = System.os_time(:second)
+    metric = hd(Lookback.Metrics.default())
+
+    row = fn count, p99 ->
+      fn _ ->
+        %{
+          count: count,
+          sum: count * p99 / 3,
+          min: 1.0,
+          max: p99,
+          p50: p99 / 3,
+          p90: p99 / 2,
+          p99: p99,
+          p999: p99
+        }
+      end
+    end
+
+    # A busy route at 40 ms carries more time than a quiet one at 2 s.
+    History.write(
+      Lookback,
+      metric,
+      %{route: "/slow"},
+      600,
+      (now - 14 * @day)..now,
+      row.(5, 2_000.0)
+    )
+
+    History.write(
+      Lookback,
+      metric,
+      %{route: "/busy"},
+      600,
+      (now - 14 * @day)..(now - 7 * @day),
+      row.(5_000, 40.0)
+    )
+
+    # The busy route's p99 tripled this week.
+    History.write(
+      Lookback,
+      metric,
+      %{route: "/busy"},
+      600,
+      (now - 7 * @day)..now,
+      row.(5_000, 120.0)
+    )
+
+    # A route that is new this week has nothing to compare.
+    History.write(Lookback, metric, %{route: "/new"}, 600, (now - 7 * @day)..now, row.(500, 50.0))
+
+    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=7d")
+    assert_push_event view, "lookback:data", %{id: @chart, rank: "by total time"} = plain
+    assert ["all", "/busy", "/new", "/slow" | _] = Enum.map(plain.series, & &1.label)
+
+    {:ok, view, _html} =
+      live(build_conn(), "/dashboard/lookback?nav=phoenix&range=7d&compare=week")
+
+    assert_push_event view, "lookback:data", %{id: @chart, rank: "by change vs week"} = cmp
+    # /new has no values a week ago, and /slow's p99 is hidden (5 samples per
+    # row), so both follow the changed series, by total time.
+    assert ["all", "/busy", "/new", "/slow" | _] = Enum.map(cmp.series, & &1.label)
   end
 
   test "marker kinds toggle off and on" do

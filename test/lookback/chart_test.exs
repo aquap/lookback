@@ -71,4 +71,19 @@ defmodule Lookback.ChartTest do
     assert first < 1.0
     assert Enum.all?(Enum.reject(rest, &is_nil/1), &(&1 == 1.0))
   end
+
+  test "a change from zero is new; without values in both windows there is none" do
+    col = {:p99, false}
+    assert Lookback.Page.change(:counter, %{count: 3}, %{count: 0}, col) == :new
+    assert Lookback.Page.change(:counter, %{count: 0}, %{count: 0}, col) == nil
+    assert Lookback.Page.change(:counter, %{count: 6}, %{count: 4}, col) == 0.5
+    assert Lookback.Page.change(:distribution, %{cols: %{p99: [3.0]}}, nil, col) == nil
+
+    assert Lookback.Page.change(
+             :distribution,
+             %{cols: %{p99: [nil, 2.0]}},
+             %{cols: %{p99: [1.0]}},
+             col
+           ) == 1.0
+  end
 end
