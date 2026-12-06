@@ -24,6 +24,33 @@ defmodule Lookback.Store.FileTest do
     assert read.tags == %{"source" => "users"}
   end
 
+  test "the header records the row layout; a file with an older, shorter layout reads the missing fields as nil",
+       %{tmp_dir: dir} do
+    metric = distribution("app.request.duration", unit: {:native, :millisecond})
+    h = Series.header(metric, %{}, [{60, 10}], 1_700_000_000)
+    assert Enum.map(h.fields, &elem(&1, 0)) == ~w(count sum min max p50 p90 p99 p999)
+
+    # A layout without p90 and p999, as a file from before those columns existed.
+    old_layout = h.fields -- [{"p90", :f32}, {"p999", :f32}]
+
+    old =
+      Lookback.Header.new(
+        h
+        |> Map.from_struct()
+        |> Map.merge(%{fields: old_layout, tiers: [{60, 10}]})
+      )
+
+    assert hd(old.tiers).row_size == 56
+    :ok = Store.create(dir, old)
+    assert [{:ok, ^old}] = Store.headers(dir)
+
+    row = %{count: 3, sum: 30.0, min: 5.0, max: 15.0, p50: 10.0, p90: 14.0, p99: 15.0, p999: 15.0}
+    :ok = Store.put(dir, [{old, 60, 600, row}])
+
+    assert [{600, read}] = Store.range(dir, old, 60, 600, 660)
+    assert %{count: 3, p99: 15.0, p90: nil, p999: nil, coverage: 1} = read
+  end
+
   test "a corrupted header is reported, not raised", %{tmp_dir: dir} do
     h = header()
     :ok = Store.create(dir, h)

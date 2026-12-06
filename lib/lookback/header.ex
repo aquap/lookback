@@ -10,19 +10,36 @@ defmodule Lookback.Header do
   @version 1
   @kinds [counter: 1, sum: 2, last_value: 3, summary: 4, distribution: 5]
 
-  defstruct [:id, :name, :tags, :kind, :unit, :histogram, :tiers, :created_at, :definition_hash]
+  defstruct [
+    :id,
+    :name,
+    :tags,
+    :kind,
+    :unit,
+    :histogram,
+    :tiers,
+    :fields,
+    :created_at,
+    :definition_hash
+  ]
+
+  @types [u64: 1, f64: 2, f32: 3]
 
   def size, do: @size
   def version, do: @version
 
-  @doc "Builds a header; `tiers` is a list of `{step, length}`."
+  @doc """
+  Builds a header; `tiers` is a list of `{step, length}`. The row layout
+  (`:fields`) defaults to the current one for the kind.
+  """
   def new(fields) do
     header = struct!(__MODULE__, fields)
-    %{header | tiers: layout(header.kind, header.tiers)}
+    header = %{header | fields: header.fields || Row.layout(header.kind)}
+    %{header | tiers: layout(header.fields, header.tiers)}
   end
 
-  defp layout(kind, tiers) do
-    row_size = Row.size(kind)
+  defp layout(fields, tiers) do
+    row_size = Row.size(fields)
 
     {tiers, _} =
       Enum.map_reduce(tiers, @size, fn {step, length}, offset ->
@@ -49,11 +66,17 @@ defmodule Lookback.Header do
           do:
             <<t.step::little-32, t.length::little-32, t.row_size::little-16, t.offset::little-64>>
 
+    fields =
+      for {name, type} <- h.fields,
+          into: <<>>,
+          do: <<byte_size(name)::8, name::binary, @types[type]::8>>
+
     body =
       <<"LKBK", @version::little-16, @kinds[h.kind]::8, byte_size(identity)::little-16,
         identity::binary, byte_size(unit)::little-16, unit::binary, min::float-little-64,
         gamma::float-little-64, buckets::little-16, length(h.tiers)::8, tiers::binary,
-        h.created_at::little-signed-64, h.definition_hash::binary-size(32)>>
+        length(h.fields)::8, fields::binary, h.created_at::little-signed-64,
+        h.definition_hash::binary-size(32)>>
 
     body = <<body::binary, :erlang.crc32(body)::little-32>>
     <<body::binary, 0::size((@size - byte_size(body)) * 8)>>
@@ -66,8 +89,10 @@ defmodule Lookback.Header do
          <<n::little-16, unit::binary-size(n), rest::binary>> <- rest,
          <<min::float-little-64, gamma::float-little-64, buckets::little-16, n::8, rest::binary>> <-
            rest,
-         <<tiers::binary-size(n * 18), created_at::little-signed-64, hash::binary-size(32),
-           crc::little-32, tail::binary>> <- rest,
+         <<tiers::binary-size(n * 18), n::8, rest::binary>> <- rest,
+         {:ok, fields, rest} <- fields(n, rest, []),
+         <<created_at::little-signed-64, hash::binary-size(32), crc::little-32, tail::binary>> <-
+           rest,
          <<body::binary-size(@size - byte_size(tail) - 4), _::binary>> <- bin,
          true <- :erlang.crc32(body) == crc,
          {name, tags} <- :erlang.binary_to_term(identity, [:safe]) do
@@ -83,6 +108,7 @@ defmodule Lookback.Header do
            for(<<s::little-32, l::little-32, r::little-16, o::little-64 <- tiers>>,
              do: %{step: s, length: l, row_size: r, offset: o}
            ),
+         fields: fields,
          created_at: created_at,
          definition_hash: hash
        }}
@@ -95,6 +121,17 @@ defmodule Lookback.Header do
 
   def decode(_id, <<"LKBK", _::binary>>), do: {:error, :unknown_version}
   def decode(_id, _bin), do: {:error, :corrupt}
+
+  defp fields(0, rest, acc), do: {:ok, Enum.reverse(acc), rest}
+
+  defp fields(n, <<len::8, name::binary-size(len), type::8, rest::binary>>, acc) do
+    case List.keyfind(@types, type, 1) do
+      {type, _} -> fields(n - 1, rest, [{name, type} | acc])
+      nil -> :error
+    end
+  end
+
+  defp fields(_n, _bin, _acc), do: :error
 
   for {kind, n} <- @kinds do
     defp kind(unquote(n)), do: {:ok, unquote(kind)}

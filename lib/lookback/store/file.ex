@@ -82,7 +82,7 @@ defmodule Lookback.Store.File do
   defp locate(header, step, t, row) do
     tier = tier!(header, step)
     coverage = Map.get(row, :coverage, div(step, 60))
-    {offset(tier, t), Row.encode(header.kind, t, row, coverage)}
+    {offset(tier, t), Row.encode(header.fields, t, row, coverage)}
   end
 
   defp write(path, writes) do
@@ -118,7 +118,7 @@ defmodule Lookback.Store.File do
           chunks
           |> Enum.map(fn {slot, count} -> pread(fd, tier, slot, count) end)
           |> IO.iodata_to_binary()
-          |> decode(header.kind, tier.row_size, from, step)
+          |> decode(header, tier.row_size, from, step)
         after
           :file.close(fd)
         end
@@ -137,12 +137,12 @@ defmodule Lookback.Store.File do
     end
   end
 
-  defp decode(bin, kind, row_size, from, step) do
+  defp decode(bin, header, row_size, from, step) do
     rows = for <<row::binary-size(row_size) <- bin>>, do: row
 
     for {row, i} <- Enum.with_index(rows) do
       t = from + i * step
-      {t, Row.decode(kind, row, t)}
+      {t, Row.decode(header.kind, header.fields, row, t)}
     end
   end
 
