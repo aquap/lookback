@@ -51,6 +51,7 @@ defmodule Lookback.MixProject do
       {:lazy_html, "~> 0.1", only: :test},
       {:stream_data, "~> 1.1", only: :test},
       {:benchee, "~> 1.3", only: :test},
+      {:tidewave, "~> 0.9", only: :test},
       {:ex_doc, "~> 0.34", only: :dev, runtime: false}
     ]
   end
