@@ -28,11 +28,8 @@ defmodule Lookback.Requests do
     ids
   end
 
-  # Neither handler may raise: telemetry would detach it.
   def handle_router([_, _, :start], _measurements, _metadata, _config) do
     Process.put(@key, :atomics.new(2, signed: false))
-  catch
-    _, _ -> :ok
   end
 
   def handle_router(_event, _measurements, metadata, _config) do
@@ -44,10 +41,10 @@ defmodule Lookback.Requests do
         measurements = %{queries: :atomics.get(ref, 1), db_time: :atomics.get(ref, 2)}
         :telemetry.execute([:lookback, :request, :stop], measurements, metadata)
     end
-  catch
-    _, _ -> :ok
   end
 
+  # A raising handler is detached by telemetry; a float total_time from
+  # another adapter would raise in :atomics.add.
   def handle_query(_event, measurements, _metadata, _config) do
     case totals() do
       nil ->

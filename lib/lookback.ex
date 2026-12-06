@@ -151,9 +151,15 @@ defmodule Lookback do
       live_dashboard "/dashboard", metrics_history: {Lookback, :metrics_history, []}
   """
   def metrics_history(metric, name \\ __MODULE__) do
+    case config(name) do
+      nil -> []
+      config -> history(metric, name, config)
+    end
+  end
+
+  defp history(metric, name, config) do
     now = System.os_time(:second)
     from = div(now, 60) * 60 - 3_600
-    config = config(name)
     name_strings = Lookback.Series.name(metric)
     tag_keys = Enum.map(metric.tags, &to_string/1) |> Enum.sort()
 
@@ -166,10 +172,6 @@ defmodule Lookback do
         v != nil do
       %{label: history_label(metric.tags, h.tags), measurement: v, time: t * 1_000_000}
     end
-  rescue
-    _ -> []
-  catch
-    _, _ -> []
   end
 
   @doc """
@@ -244,8 +246,6 @@ defmodule Lookback do
   @doc "Active warnings as `%{code, message, since, details}`."
   def warnings(name \\ __MODULE__) do
     Lookback.Warnings.list(table(name))
-  rescue
-    ArgumentError -> []
   end
 
   @doc false
@@ -262,8 +262,6 @@ defmodule Lookback do
       [{_, minute}] -> minute
       [] -> nil
     end
-  rescue
-    ArgumentError -> nil
   end
 
   @doc false
@@ -305,8 +303,6 @@ defmodule Lookback do
       {{{:"$1", :_}, :"$2", :"$3"}, [{:>=, :"$1", from}, {:"=<", :"$1", to}],
        [{{:"$1", :"$2", :"$3"}}]}
     ])
-  rescue
-    ArgumentError -> []
   end
 
   @doc false
@@ -323,8 +319,6 @@ defmodule Lookback do
   @doc false
   def headers(name \\ __MODULE__) do
     :ets.select(table(name), [{{{:series, :_}, :"$1"}, [], [:"$1"]}])
-  rescue
-    ArgumentError -> []
   end
 
   defp lookup(name, key) do
