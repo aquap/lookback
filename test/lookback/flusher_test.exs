@@ -173,4 +173,23 @@ defmodule Lookback.FlusherTest do
 
   defp recorder_terms(table),
     do: for({{Lookback.Recorder, ^table, _} = key, _} <- :persistent_term.get(), do: key)
+
+  test "an unknown option is logged and ignored, and Lookback still starts", %{tmp_dir: dir} do
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        start_supervised!(
+          {Lookback,
+           name: Lookback.Opts,
+           otp_app: :lookback,
+           path: dir,
+           ticker: false,
+           metrics: [],
+           max_seris: 5},
+          id: :opts
+        )
+      end)
+
+    assert log =~ "Lookback ignores unknown options [:max_seris]"
+    assert Lookback.config(Lookback.Opts).max_series == 300
+  end
 end

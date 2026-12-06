@@ -66,13 +66,30 @@ defmodule Lookback do
     Supervisor.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
   end
 
+  # Every option and its default; nil where the default is worked out at start.
+  @options [
+    name: __MODULE__,
+    otp_app: nil,
+    metrics: nil,
+    path: nil,
+    instance: nil,
+    store: nil,
+    tiers: [{60, 2_880}, {600, 4_320}, {3_600, 9_600}],
+    host_metrics: true,
+    release: nil,
+    max_series: 300,
+    max_series_per_metric: 50,
+    migrations: true,
+    ticker: true,
+    converters: %{},
+    run_queue: &__MODULE__.run_queue/0
+  ]
+
   @impl true
   def init(opts) do
-    opts = Keyword.put_new(opts, :name, __MODULE__)
+    opts = validate(opts)
 
-    case Keyword.get_lazy(opts, :otp_app, fn ->
-           :application.get_application() |> elem_or_nil()
-         end) do
+    case opts[:otp_app] || elem_or_nil(:application.get_application()) do
       nil ->
         # A configuration error must not stop the host from booting.
         Logger.warning(
@@ -83,9 +100,8 @@ defmodule Lookback do
 
       otp_app ->
         os_mon? = List.keymember?(Application.started_applications(), :os_mon, 0)
-        host? = Keyword.get(opts, :host_metrics, true)
-
-        metrics = Keyword.get_lazy(opts, :metrics, fn -> Lookback.Metrics.default(otp_app) end)
+        host? = opts[:host_metrics]
+        metrics = opts[:metrics] || Lookback.Metrics.default(otp_app)
         pools = Lookback.Pool.repos(metrics)
 
         opts =
@@ -107,6 +123,22 @@ defmodule Lookback do
         Supervisor.init([{Lookback.Flusher, opts} | poller], strategy: :one_for_one)
     end
   end
+
+  # A configuration error must not stop the host from booting: unknown keys
+  # are logged and ignored.
+  defp validate(opts) do
+    case Keyword.validate(opts, @options) do
+      {:ok, opts} ->
+        opts
+
+      {:error, unknown} ->
+        Logger.warning("Lookback ignores unknown options #{inspect(unknown)}")
+        opts |> Keyword.drop(unknown) |> validate()
+    end
+  end
+
+  @doc false
+  def run_queue, do: :erlang.statistics(:total_run_queue_lengths)
 
   defp elem_or_nil({:ok, app}), do: app
   defp elem_or_nil(:undefined), do: nil

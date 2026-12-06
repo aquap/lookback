@@ -10,7 +10,6 @@ defmodule Lookback.Flusher do
 
   alias Lookback.{Bucket, Events, Header, Migrations, Recorder, Series, Store, Upgrade, Warnings}
 
-  @tiers [{60, 2_880}, {600, 4_320}, {3_600, 9_600}]
   @grace 2_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: name(opts[:name]))
@@ -102,14 +101,14 @@ defmodule Lookback.Flusher do
       copy: %{jobs: [], pause: 1_000, count: 0, started: nil}
     }
 
-    if opts[:ticker] != false, do: schedule_boundary()
+    if config.ticker?, do: schedule_boundary()
     {:ok, state, {:continue, :open}}
   end
 
   # Test runs keep rows in memory: `mix test` has Mix loaded with env :test,
   # and a release does not include Mix at all.
   defp store(opts) do
-    case Keyword.get_lazy(opts, :store, fn -> if mix_test?(), do: :memory, else: :file end) do
+    case opts[:store] || if(mix_test?(), do: :memory, else: :file) do
       :memory -> {Store.Memory, Lookback.table(opts[:name], :store)}
       :file -> {Store.File, nil}
     end
@@ -118,31 +117,30 @@ defmodule Lookback.Flusher do
   defp mix_test?, do: Code.ensure_loaded?(Mix) and apply(Mix, :env, []) == :test
 
   defp config(opts) do
-    otp_app = Keyword.fetch!(opts, :otp_app)
-    root = Keyword.get_lazy(opts, :path, fn -> :filename.basedir(:user_data, "lookback") end)
+    otp_app = opts[:otp_app]
+    root = opts[:path] || :filename.basedir(:user_data, "lookback")
     app_dir = Enum.join([otp_app | List.wrap(opts[:instance])], "-")
-    tiers = Keyword.get(opts, :tiers, @tiers)
+    tiers = opts[:tiers]
 
     %{
-      name: Keyword.fetch!(opts, :name),
+      name: opts[:name],
       otp_app: otp_app,
       dir: Path.join(root, app_dir),
       store: store(opts),
       metrics:
-        Keyword.get_lazy(opts, :metrics, fn -> Lookback.Metrics.default(otp_app) end) ++
+        opts[:metrics] ++
           if(opts[:host_metrics], do: Lookback.Host.metrics(), else: []),
       tiers: tiers,
       quiet: quiet(tiers),
       release: release(opts[:release]),
-      pools: Keyword.get(opts, :pools, []),
-      ticker?: opts[:ticker] != false,
+      pools: opts[:pools],
+      ticker?: opts[:ticker],
       # Converters from older file format versions, by version.
-      converters: Keyword.get(opts, :converters, %{}),
-      run_queue:
-        Keyword.get(opts, :run_queue, fn -> :erlang.statistics(:total_run_queue_lengths) end),
-      max_series: Keyword.get(opts, :max_series, 300),
-      max_series_per_metric: Keyword.get(opts, :max_series_per_metric, 50),
-      repos: if(Keyword.get(opts, :migrations, true), do: Migrations.repos(otp_app), else: [])
+      converters: opts[:converters],
+      run_queue: opts[:run_queue],
+      max_series: opts[:max_series],
+      max_series_per_metric: opts[:max_series_per_metric],
+      repos: if(opts[:migrations], do: Migrations.repos(otp_app), else: [])
     }
   end
 
