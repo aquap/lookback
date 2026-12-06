@@ -33,17 +33,23 @@ defmodule Lookback.Chart do
     width = step * max(1, ceil((to - from) / step / @buckets))
     from = div(from, width) * width
     kind = first.kind
+    rows = for h <- headers, do: {h.tags, Lookback.store(config, :range, [h, step, from, to])}
+
+    rows =
+      if opts[:total] && length(rows) > 1,
+        do: [{%{}, total(Enum.map(rows, &elem(&1, 1)))} | rows],
+        else: rows
 
     series =
-      for h <- headers do
+      for {tags, rows} <- rows do
         groups =
-          config
-          |> Lookback.store(:range, [h, step, from, to])
+          rows
           |> Enum.chunk_by(fn {t, _} -> div(t - from, width) end)
           |> Enum.map(fn group -> for {_t, row} <- group, row, do: row end)
 
         %{
-          label: label(h.tags),
+          label: label(tags),
+          tags: tags,
           cols: Map.new(columns(kind), &{&1, column(groups, kind, &1, width == step)}),
           coverage: coverage(groups, step),
           count: count(kind, groups)
@@ -87,8 +93,29 @@ defmodule Lookback.Chart do
     end
   end
 
-  # Samples in the window, for kinds whose rows count them.
-  defp count(kind, groups) when kind in [:distribution, :summary],
+  # Counter rows of several series summed per timestamp, as one series "all".
+  defp total(series) do
+    series
+    |> Enum.concat()
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.sort()
+    |> Enum.map(fn {t, rows} ->
+      case Enum.reject(rows, &is_nil/1) do
+        [] ->
+          {t, nil}
+
+        rows ->
+          {t,
+           %{
+             count: Enum.sum_by(rows, & &1.count),
+             coverage: Enum.max_by(rows, & &1.coverage).coverage
+           }}
+      end
+    end)
+  end
+
+  # Samples in the window, or events for a counter.
+  defp count(kind, groups) when kind in [:distribution, :summary, :counter],
     do: Enum.sum_by(groups, fn rows -> Enum.sum_by(rows, &trunc(&1[:count] || 0)) end)
 
   defp count(_kind, _groups), do: nil

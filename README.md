@@ -28,7 +28,7 @@ Lookback keeps 13 months of Phoenix LiveDashboard metrics on local disk and adds
      additional_pages: [lookback: Lookback.Page]
    ```
 
-With no further options Lookback records request latency per route, requests by the status class the client received (raised errors included), exceptions per route and status class, endpoint time, LiveView socket connections, query timings for each repo in `:ecto_repos`, BEAM memory and run queues, and host CPU, memory and disk when `:os_mon` is in `extra_applications`. The stock Metrics page shows the same list, and after a restart it starts with the last hour instead of an empty chart.
+With no further options Lookback records request latency per route, requests by the status class the client received (raised errors included), exceptions per route and status class, 500s sent without raising per route, endpoint time, LiveView socket connections, query timings for each repo in `:ecto_repos`, BEAM memory and run queues, and host CPU, memory and disk when `:os_mon` is in `extra_applications`. The stock Metrics page shows the same list, and after a restart it starts with the last hour instead of an empty chart.
 
 A Lookback failure never stops the application. If it cannot start, it logs why and the application boots without it.
 

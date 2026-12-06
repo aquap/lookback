@@ -106,7 +106,12 @@ defmodule Lookback.RecordingTest do
     t0 = div(System.os_time(:second), 60) * 60 - 10 * 60
     # One request per series registers it; those first events are dropped.
     hit = fn kind -> fail(kind) end
-    Enum.each(~w(ok raise missing), hit)
+    # Registration is a cast, so wait for each before the next request.
+    for kind <- ~w(ok raise missing sent) do
+      hit.(kind)
+      :sys.get_state(Flusher.name(Lookback))
+    end
+
     Flusher.tick(Lookback, at: t0)
 
     Enum.each(~w(ok ok raise missing missing sent throw), hit)
@@ -120,6 +125,30 @@ defmodule Lookback.RecordingTest do
     by_tags = Lookback.metrics_history(exceptions) |> Enum.group_by(& &1.label, & &1.measurement)
     assert by_tags["/fail/:kind 5xx"] |> Enum.sum() == 2
     assert by_tags["/fail/:kind 4xx"] |> Enum.sum() == 2
+
+    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=1h")
+
+    # Counted in the window: 2xx 2, 4xx 2, 5xx 3 (the first minute's sent 500
+    # counts; each class's first event only registered it). "all" sums them.
+    assert_push_event view, "lookback:data", %{id: "phoenix-endpoint-stop-count"} = status
+    assert status.total == 7
+    shares = Map.new(status.series, &{&1.label, {&1.count, &1.share}})
+    assert %{"all" => {7, nil}, "2xx" => {2, s2}, "5xx" => {3, s5}} = shares
+    assert_in_delta s2, 2 / 7, 1.0e-9
+    assert_in_delta s5, 3 / 7, 1.0e-9
+
+    # The route's requests: 4 completed (latency count) plus 4 exceptions.
+    assert_push_event view,
+                      "lookback:data",
+                      %{id: "phoenix-router_dispatch-exception-count"} = exc
+
+    assert [2 / 8, 2 / 8] == Enum.map(exc.series, & &1.share)
+
+    assert_push_event view,
+                      "lookback:data",
+                      %{id: "phoenix-router_dispatch-sent_5xx-count"} = sent
+
+    assert [%{label: "/fail/:kind", count: 1, share: 0.125}] = sent.series
   end
 
   defp fail(kind) do

@@ -154,7 +154,7 @@ defmodule Lookback.Flusher do
     groups
     |> Enum.group_by(fn {_gid, {event, _, _, _}} -> event end, fn {gid, {_, tags, tv, specs}} ->
       {gid, tags, if(tv == (&Function.identity/1), do: :identity, else: tv), specs,
-       Recorder.ops(specs)}
+       Recorder.ops(specs), hd(specs).keep}
     end)
     |> Enum.map(fn {event, groups} ->
       id = {name, event}

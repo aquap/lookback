@@ -124,12 +124,14 @@ defmodule Lookback.Recorder do
 
   defp groups([], _m, _md, _p, _config), do: :ok
 
-  defp groups([{gid, tags, tag_values, specs, ops} | rest], m, md, p, config) do
-    tuple = tag_tuple(tags, tag_values, md)
+  defp groups([{gid, tags, tag_values, specs, ops, keep} | rest], m, md, p, config) do
+    if keep == nil or keep?(keep, md, m) do
+      tuple = tag_tuple(tags, tag_values, md)
 
-    case series(config, {gid, tuple}) do
-      nil -> miss(gid, tuple, specs, ops, m, md, p, config)
-      entries -> rec(ops, 0, entries, m, md, p, config.last)
+      case series(config, {gid, tuple}) do
+        nil -> miss(gid, tuple, specs, ops, m, md, p, config)
+        entries -> rec(ops, 0, entries, m, md, p, config.last)
+      end
     end
 
     groups(rest, m, md, p, config)
@@ -264,11 +266,15 @@ defmodule Lookback.Recorder do
     end
   end
 
-  @doc "Groups an event's specs by `{tags, tag_values}`: `[{tags, tag_values, specs}]`."
+  @doc """
+  Groups an event's specs by `{tags, tag_values, keep}`: `[{tags, tag_values,
+  specs}]`. A metric with a `:keep` function gets a group of its own, so an
+  event it rejects registers no series for it.
+  """
   def groups(specs) do
     specs
-    |> Enum.group_by(&{&1.tags, &1.tag_values})
-    |> Enum.map(fn {{tags, tag_values}, specs} -> {tags, tag_values, specs} end)
+    |> Enum.group_by(&{&1.tags, &1.tag_values, &1.keep})
+    |> Enum.map(fn {{tags, tag_values, _keep}, specs} -> {tags, tag_values, specs} end)
   end
 
   defp keep?(keep, metadata, _measurements) when is_function(keep, 1), do: keep.(metadata)

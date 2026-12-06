@@ -182,18 +182,40 @@ defmodule Lookback.Page do
     headers = Enum.group_by(Lookback.headers(socket.assigns.lookback), & &1.name)
     markers = markers(socket.assigns.lookback, from, to, socket.assigns.markers)
 
-    Enum.reduce(metrics, socket, fn metric, socket ->
-      name = Lookback.Series.name(metric)
+    series = fn metric ->
       kind = Lookback.Series.kind(metric)
+      for h <- Map.get(headers, Lookback.Series.name(metric), []), h.kind == kind, do: h
+    end
 
-      case for h <- Map.get(headers, name, []), h.kind == kind, do: h do
-        [] ->
-          push_event(socket, "lookback:data", %{id: chart_id(metric), empty: %{since: nil}})
+    built =
+      for metric <- metrics, (s = series.(metric)) != [], into: %{} do
+        {metric.name, payload(socket, s, from, to, now, total: status?(metric))}
+      end
 
-        series ->
-          id = chart_id(metric)
+    # Window counts per route of another metric, taken from its chart when it
+    # is on this page.
+    counts = fn name ->
+      case built[name] do
+        nil ->
+          case Map.get(headers, Enum.map(name, &Atom.to_string/1), []) do
+            [] -> %{}
+            hs -> by_route(Chart.payload(socket.assigns.config, hs, from, to, now))
+          end
 
-          {payload, ranked} = choose(payload(socket, series, from, to, now), socket, id)
+        payload ->
+          by_route(payload)
+      end
+    end
+
+    Enum.reduce(metrics, socket, fn metric, socket ->
+      id = chart_id(metric)
+
+      case built[metric.name] do
+        nil ->
+          push_event(socket, "lookback:data", %{id: id, empty: %{since: nil}})
+
+        payload ->
+          {payload, ranked} = payload |> share(metric, counts) |> choose(socket, id)
           payload = measure(payload, socket, id)
 
           push_event(
@@ -204,7 +226,7 @@ defmodule Lookback.Page do
               ranked: ranked,
               unit: unit(metric),
               markers: markers,
-              empty: empty(payload, series)
+              empty: empty(payload, series.(metric))
             })
           )
       end
@@ -212,6 +234,53 @@ defmodule Lookback.Page do
   end
 
   defp push_charts(socket, _from, _to, _now), do: socket
+
+  defp status?(metric),
+    do: Lookback.Series.kind(metric) == :counter and metric.tags == [:status_class]
+
+  defp by_route(payload) do
+    Enum.reduce(payload.series, %{}, fn
+      %{tags: %{"route" => route}, count: c}, acc when is_integer(c) ->
+        Map.update(acc, route, c, &(&1 + c))
+
+      _, acc ->
+        acc
+    end)
+  end
+
+  # Window shares. A status class's share of every request; a route counter's
+  # share of that route's requests, which are its completed requests (the
+  # latency distribution's count) plus its exceptions, since a request that
+  # raises emits no router_dispatch.stop.
+  defp share(payload, metric, counts) do
+    cond do
+      status?(metric) ->
+        total = Enum.sum(for s <- payload.series, s.label != "all", do: s.count || 0)
+        payload |> Map.put(:total, total) |> put_shares(fn s -> s.label != "all" && total end)
+
+      Lookback.Series.kind(metric) == :counter and :route in metric.tags and
+          Enum.take(metric.event_name, 2) == [:phoenix, :router_dispatch] ->
+        requests = counts.([:phoenix, :router_dispatch, :stop, :duration])
+        exceptions = counts.([:phoenix, :router_dispatch, :exception, :count])
+        route = & &1.tags["route"]
+
+        put_shares(payload, fn s ->
+          route.(s) && Map.get(requests, route.(s), 0) + Map.get(exceptions, route.(s), 0)
+        end)
+
+      true ->
+        payload
+    end
+  end
+
+  defp put_shares(payload, denominator) do
+    update_in(payload.series, fn series ->
+      for s <- series do
+        d = denominator.(s)
+        Map.put(s, :share, if(is_integer(d) and d > 0 and is_integer(s.count), do: s.count / d))
+      end
+    end)
+  end
 
   # Series ranked by the mean of their first column in the window; by default
   # "all" plus the highest, up to 10 lines.
@@ -302,22 +371,27 @@ defmodule Lookback.Page do
     end
   end
 
-  defp payload(socket, series, from, to, now) do
+  defp payload(socket, series, from, to, now, opts) do
     config = socket.assigns.config
 
     case shift(socket.assigns.compare, from, to) do
       nil ->
-        Chart.payload(config, series, from, to, now)
+        Chart.payload(config, series, from, to, now, opts)
 
       shift ->
-        main = Chart.payload(config, series, from, to, now, tier_from: from - shift)
+        main = Chart.payload(config, series, from, to, now, [tier_from: from - shift] ++ opts)
         # Whole display buckets, so both windows share one grid.
         width = if main.step == main.tier, do: main.step, else: 2 * main.step
         shift = max(1, round(shift / width)) * width
 
         old =
-          Chart.payload(config, series, main.start - shift, to - shift, now,
-            tier_from: from - shift
+          Chart.payload(
+            config,
+            series,
+            main.start - shift,
+            to - shift,
+            now,
+            [tier_from: from - shift] ++ opts
           )
 
         Map.put(main, :compare, %{label: socket.assigns.compare, series: old.series})

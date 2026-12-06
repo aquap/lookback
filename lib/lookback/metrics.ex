@@ -25,6 +25,13 @@ defmodule Lookback.Metrics do
         tags: [:route, :status_class],
         tag_values: &exception_class/1
       ),
+      # 500s sent without raising, per route. Series exist only for routes
+      # that send them.
+      counter("phoenix.router_dispatch.sent_5xx.count",
+        event_name: [:phoenix, :router_dispatch, :stop],
+        tags: [:route],
+        keep: &server_error?/1
+      ),
       distribution("phoenix.endpoint.stop.duration", unit: {:native, :millisecond}),
       counter("phoenix.socket_connected.count",
         keep: &(&1[:user_socket] == Phoenix.LiveView.Socket)
@@ -109,6 +116,10 @@ defmodule Lookback.Metrics do
   end
 
   def exception_class(metadata), do: Map.put(metadata, :status_class, "5xx")
+
+  @doc false
+  def server_error?(%{conn: %{status: status}}) when is_integer(status), do: status >= 500
+  def server_error?(_metadata), do: false
 
   defp unwrap(%Plug.Conn.WrapperError{reason: reason}), do: unwrap(reason)
   defp unwrap(reason), do: reason
