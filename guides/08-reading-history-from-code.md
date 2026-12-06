@@ -25,7 +25,7 @@ The metric is named as on the page's chart titles. Options:
 
 The result holds each series' `count` and `sum` (or `total` for counters), and per measure its `mean`, `peak` and `latest`. With compare on it also has the compared figures and `change`, which is relative, `:new` when the earlier value was zero, and `nil` when the earlier window has no data. `points` holds, per bucket, the highest row value of each measure, so short spikes are not averaged away, and `markers` lists releases, restarts, migrations and manual marks with their times.
 
-Asking for a metric that does not exist returns `{:error, {:unknown_metric, names}}`, where `names` lists everything recorded. That is probably the quickest way to find out what is there.
+Asking for a metric that does not exist returns `{:error, {:unknown_metric, names}}`, where `names` lists everything recorded. That is probably the quickest way to find out what is there. Asking for a comparison the stored history cannot cover, such as `compare: :year` on a window longer than 36 days, returns `{:error, {:compare_window_too_long, compare, max_seconds}}` rather than a result without compare figures.
 
 ## In production
 

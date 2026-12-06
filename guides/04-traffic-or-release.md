@@ -14,6 +14,11 @@ On the **phoenix** tab, set the range to **7d** and compare to **week**. Read th
 
 ![Requests and route latency over 7 days compared with the week before; every route rises with traffic after a release a day earlier](images/04-traffic-vs-week.png)
 
+1. The release marker.
+2. Total requests ("all") run above their week-ago line.
+3. Route latencies rise together at the weekday peak, not just one route.
+4. The routes' "vs week" figures are similar, which points at traffic rather than the release.
+
 **Traffic.** Total requests rise against last week, and latency tends to rise with them across most routes at once, following the daily peaks. Ranked by change, the routes will probably show similar "vs week" figures; no single route stands out.
 
 **Release.** Traffic matches last week, and one route, or a few, rises at the release marker and stays up through quiet hours as well as busy ones.

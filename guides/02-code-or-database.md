@@ -20,7 +20,15 @@ Keep compare on **week** and the range around the release.
 
 ![Queries per request by route over 7 days; /feed rises from 4 to 40 after a release](images/02-queries-per-request.png)
 
+1. The release marker.
+2. `/feed` after the release: its p99 jumps from 10 queries a request to 100, and its mean (in the table) from 4 to 40. That is an N+1.
+3. `/feed`'s row, ranked first by change against the week before; the other routes have not moved.
+
 ![Query time by table over 7 days; one table rises at a migration marker](images/02-query-time-by-table.png)
+
+1. The migration marker, labelled with the migration's version.
+2. Query time on `comments` rises from the migration onwards.
+3. Other tables stay flat, so the problem is confined to one table.
 
 | Cause | Queries per request | DB time per request | Query time by table | Queue time |
 |---|---|---|---|---|

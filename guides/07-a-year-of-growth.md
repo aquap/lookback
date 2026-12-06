@@ -16,6 +16,11 @@ To compare a month with the same month last year, set the range to **30d** and c
 
 ![Requests over 13 months, growing through the year, with only the first and last release labelled](images/07-requests-13-months.png)
 
+1. The first release in view keeps its label.
+2. The band of requests rises through the year; its upper edge is the busy hours.
+3. The last release in view keeps its label.
+4. A release in between, shown as a line only; hover for its label.
+
 At 13 months each point covers about 20 hours, drawn as a band from its lowest to its highest hour, so daily cycles become a band and the weekly peaks form its upper edge. Plan from that upper edge, since the mean tends to hide the busy hours that cause trouble.
 
 Release markers become dense at this range. When their labels do not all fit in one row, only the first and last release in view keep a label; the rest show as lines with the label on hover. Zooming in brings the labels back.

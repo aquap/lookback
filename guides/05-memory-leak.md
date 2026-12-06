@@ -12,6 +12,10 @@ These charts are last values sampled every 10 seconds. Each stored row keeps the
 
 ![BEAM memory over 90 days: a sawtooth whose troughs rise after each restart](images/05-memory-sawtooth-90d.png)
 
+1. A restart, where memory drops back.
+2. A trough after one restart.
+3. A later trough, higher than the one before: memory that does not come back.
+
 A leak in an app that restarts on each release looks like a sawtooth: memory drops at each restart marker, then climbs again, and each trough sits higher than the one before. The troughs are generally the better signal. Peaks also rise when traffic grows, but memory that will not come back down after quiet nights or restarts is probably being held by something.
 
 If memory climbs for weeks with no restarts at all, the sawtooth is missing and the line simply rises; the same reasoning applies to its overnight lows.

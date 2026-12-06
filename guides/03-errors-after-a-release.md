@@ -19,7 +19,15 @@ To count an incident, drag across the chart to zoom into it. Every total and sha
 
 ![Errors chart with the share of 4xx and 5xx in its caption, and a 5xx rise between two release markers](images/03-errors-and-share.png)
 
+1. The caption gives the share of requests that failed in the window.
+2. The 5xx rise.
+3. The release that introduced it.
+4. The fix release, after which 5xx falls back to its usual level.
+
 ![Exceptions by route, with the 5xx share column and "new" in the vs week column](images/03-exceptions-by-route.png)
+
+1. The route's 5xx share: raised and sent 5xx errors as a share of its requests.
+2. "new" in the "vs week" column: the route had no 5xx errors a week earlier.
 
 Typically the 5xx line rises at a release marker and falls at the next one, the fix. In the exceptions table, the route at fault shows a 5xx share that was zero the week before; with compare on, its "vs week" column reads "new" rather than a percentage, since a rise from zero has no sensible ratio.
 

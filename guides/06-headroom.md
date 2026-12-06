@@ -21,6 +21,10 @@ On the **vm** tab:
 
 ![Busy connections and waiting callers over 7 days, with the pool size in the release tooltip](images/06-pool-busy-and-queue.png)
 
+1. Busy connections reach nearly 10 at a weekday peak.
+2. Callers queue for a connection: the pool was full.
+3. The release tooltip gives the pool size in force, here 10.
+
 The pool size is in the release marker's tooltip, for example "MyApp.Repo pool 10", taken from the repo's config at boot. Busy connections close to that number at peak means the pool is nearly full. A queue above zero means it was full: callers were waiting, and `my_app.repo.query.queue_time` will have risen at the same moment.
 
 Whichever resource gets closest to its limit at the weekly peak is the one to plan for first. On many small Phoenix apps that turns out to be the pool rather than the CPU, which is cheap to fix by raising `pool_size`, provided the database can take the extra connections.
