@@ -1,6 +1,6 @@
 # Reviewing a year of growth
 
-How has load grown over the year, and is the machine keeping up? Lookback keeps hourly rows for 400 days, which is enough to compare this month with the same month last year.
+We're looking at how load has grown over the year, and whether the machine's keeping up. Lookback keeps hourly rows for 400 days, enough to compare this month with the same month last year.
 
 ## Where to look
 
@@ -10,11 +10,11 @@ Set the range to **13mo**. Useful charts:
 - `lookback.host.cpu.utilisation`, `lookback.host.memory.used` and `lookback.host.disk.free` on the **lookback** tab.
 - `lookback.repo.pool.busy`, if the app has a database.
 
-With compare set to **year**, each chart also draws the same window 364 days earlier. 364 rather than 365, so that weekdays line up.
+To compare a month with the same month last year, set the range to **30d** and compare to **year**, which draws the window 364 days earlier (364 rather than 365, so that weekdays line up). This needs 13 months of history, and it does not work at the 13mo range itself: storage holds 400 days, so a 13-month window shifted back a year finds only its last few weeks.
 
 ## What it looks like
 
-![Requests over 13 months compared with the year before, with only the first and last release labelled](images/07-requests-13-months.png)
+![Requests over 13 months, growing through the year, with only the first and last release labelled](images/07-requests-13-months.png)
 
 At 13 months each point covers about 20 hours, drawn as a band from its lowest to its highest hour, so daily cycles become a band and the weekly peaks form its upper edge. Plan from that upper edge, since the mean tends to hide the busy hours that cause trouble.
 

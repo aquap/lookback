@@ -1,6 +1,6 @@
 # Investigating reports that the app seems slow
 
-Someone says the app feels slow, or that one page does. Lookback can usually tell you which route, since when, and whether a release lines up with it.
+Someone's saying the app feels slow, or that one page does. We're looking for which route it is, when it started, and whether a release lines up with it.
 
 ## Where to look
 

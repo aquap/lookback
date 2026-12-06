@@ -1,6 +1,6 @@
 # How to tell more traffic versus a bad release
 
-Latency rose, and there was a release around the same time. Before rolling it back, check whether the release did it or whether the app simply got busier.
+Latency's rising, and there was a release around the same time. Before rolling it back, we want to know whether the release did it or the app's just busier.
 
 ## Where to look
 

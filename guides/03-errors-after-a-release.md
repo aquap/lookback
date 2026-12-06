@@ -1,6 +1,6 @@
 # Checking for errors after a release
 
-A release went out and something may be failing. The questions are whether requests are failing, how many, and on which route.
+A release has gone out and something might be failing. We're checking whether requests are failing, how many, and on which route.
 
 ## Where to look
 

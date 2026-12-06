@@ -1,6 +1,6 @@
 # Checking headroom at the busiest hour
 
-How close does the app get to its limits at its busiest hour? This guide reads the charts that answer that for a single VM.
+We're checking how close the app gets to its limits at its busiest hour, and which limit it reaches first.
 
 ## Where to look
 
