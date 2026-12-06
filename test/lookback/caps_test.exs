@@ -129,4 +129,15 @@ defmodule Lookback.CapsTest do
     refute File.exists?(path)
     assert [%{unit: "millisecond"}] = Lookback.headers()
   end
+
+  test "the caps decision: global cap first, per-metric cap only outside known domains" do
+    caps = &Lookback.Flusher.caps/4
+    assert caps.(%{total: 300}, "h", %{route: "/"}, {300, 50}) == {:overflow, :global_cap}
+
+    assert caps.(%{"h" => 50, total: 10}, "h", %{user: "1"}, {300, 50}) ==
+             {:overflow, :series_cap}
+
+    assert caps.(%{"h" => 50, total: 10}, "h", %{route: "/"}, {300, 50}) == :create
+    assert caps.(%{total: 10}, "h", %{user: "1"}, {300, 50}) == :create
+  end
 end

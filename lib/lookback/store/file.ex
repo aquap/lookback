@@ -34,6 +34,40 @@ defmodule Lookback.Store.File do
     end
   end
 
+  @doc """
+  Deletes series files not written for longer than `retention.(id)` seconds,
+  so every row in them is past retention, and returns their ids. Works from
+  the directory listing, so a file whose header cannot be read, such as one
+  from a newer format version, expires as well.
+  """
+  def age_out(dir, now, retention) do
+    dir = Path.join(dir, "series")
+
+    for file <- ls(dir),
+        Path.extname(file) == ".lkb",
+        id = Path.rootname(file),
+        path = Path.join(dir, file),
+        now - mtime(path) > retention.(id) do
+      File.rm(path)
+      id
+    end
+  end
+
+  defp ls(dir) do
+    case File.ls(dir) do
+      {:ok, files} -> files
+      {:error, _} -> []
+    end
+  end
+
+  @doc false
+  def mtime(path) do
+    case File.stat(path, time: :posix) do
+      {:ok, %{mtime: t}} -> t
+      {:error, _} -> 0
+    end
+  end
+
   @doc "Reads every header under `dir`: a list of `{:ok, header}` or `{:error, id, reason}`."
   def headers(dir) do
     case File.ls(Path.join(dir, "series")) do

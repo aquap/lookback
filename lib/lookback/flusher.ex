@@ -284,7 +284,7 @@ defmodule Lookback.Flusher do
           {state, []}
       end
 
-    if ephemeral?(dir), do: warn(state, :ephemeral_path, %{path: dir})
+    if Lookback.Ephemeral.path?(dir), do: warn(state, :ephemeral_path, %{path: dir})
 
     {jobs, aside} = Upgrade.plan(dir, state.config.converters)
     {headers, skipped} = Enum.split_with(Store.File.headers(dir), &match?({:ok, _}, &1))
@@ -302,17 +302,10 @@ defmodule Lookback.Flusher do
     seen =
       for {:ok, header} <- headers, into: %{} do
         :ets.insert(state.meta, {{:series, header.id}, header})
-        {header.id, mtime(Store.File.path(dir, header.id))}
+        {header.id, Store.File.mtime(Store.File.path(dir, header.id))}
       end
 
     open(recount(%{state | seen: seen}), log)
-  end
-
-  defp mtime(path) do
-    case File.stat(path, time: :posix) do
-      {:ok, %{mtime: t}} -> t
-      {:error, _} -> 0
-    end
   end
 
   defp open(state, log) do
@@ -350,36 +343,6 @@ defmodule Lookback.Flusher do
 
   defp insert_event(state, {at, kind, data}) do
     :ets.insert(state.events, {{at, System.unique_integer([:monotonic])}, kind, data})
-  end
-
-  # Under the release, under the system temporary directory, or on a tmpfs or
-  # overlay mount (a container's writable layer).
-  defp ephemeral?(dir) do
-    dir = Path.expand(dir)
-    under? = &String.starts_with?(dir <> "/", Path.expand(&1) <> "/")
-
-    under?.(to_string(:code.root_dir())) or under?.(System.tmp_dir!()) or
-      mount_type(dir) in ["tmpfs", "overlay"]
-  end
-
-  defp mount_type(dir) do
-    case File.read("/proc/mounts") do
-      {:ok, mounts} ->
-        mounts
-        |> String.split("\n", trim: true)
-        |> Enum.map(&String.split/1)
-        |> Enum.filter(fn [_dev, point | _] ->
-          String.starts_with?(dir <> "/", String.trim_trailing(point, "/") <> "/")
-        end)
-        |> Enum.max_by(fn [_dev, point | _] -> byte_size(point) end, fn -> nil end)
-        |> case do
-          [_dev, _point, type | _] -> type
-          nil -> nil
-        end
-
-      {:error, _} ->
-        nil
-    end
   end
 
   defp warn(state, code, details) do
@@ -635,26 +598,35 @@ defmodule Lookback.Flusher do
       Map.get(state.seen, Series.id(spec.metric, tags), 0) >= quiet_since(state) ->
         create(state, key, spec, tags, scale)
 
-      state.counts.total >= state.config.max_series ->
-        overflow(state, spec, tags, scale, :global_cap)
-
-      capped?(tags) and
-          Map.get(state.counts, Series.definition_hash(spec.metric), 0) >=
-            (spec.cap || state.config.max_series_per_metric) ->
-        overflow(state, spec, tags, scale, :series_cap)
-
       true ->
-        with {{_, :ok}, state} = result <- create(state, key, spec, tags, scale) do
-          counts = Map.update!(state.counts, :total, &(&1 + 1))
+        hash = Series.definition_hash(spec.metric)
+        limits = {state.config.max_series, spec.cap || state.config.max_series_per_metric}
 
-          counts =
-            if capped?(tags),
-              do: Map.update(counts, Series.definition_hash(spec.metric), 1, &(&1 + 1)),
-              else: counts
+        case caps(state.counts, hash, tags, limits) do
+          {:overflow, code} ->
+            overflow(state, spec, tags, scale, code)
 
-          put_elem(result, 1, %{state | counts: counts})
+          :create ->
+            with {{_, :ok}, state} = result <- create(state, key, spec, tags, scale),
+                 do: put_elem(result, 1, %{state | counts: count(state.counts, hash, tags)})
         end
     end
+  end
+
+  @doc false
+  # Whether a new series of definition `hash` fits the caps: the global one,
+  # and the per-metric one for series with a tag outside the known domains.
+  def caps(counts, hash, tags, {max_series, max_per_metric}) do
+    cond do
+      counts.total >= max_series -> {:overflow, :global_cap}
+      capped?(tags) and Map.get(counts, hash, 0) >= max_per_metric -> {:overflow, :series_cap}
+      true -> :create
+    end
+  end
+
+  defp count(counts, hash, tags) do
+    counts = Map.update!(counts, :total, &(&1 + 1))
+    if capped?(tags), do: Map.update(counts, hash, 1, &(&1 + 1)), else: counts
   end
 
   # Counts the series the caps count: those under a current definition, other
@@ -671,9 +643,7 @@ defmodule Lookback.Flusher do
           not other?(h.tags),
           Map.get(state.seen, h.id, 0) >= since,
           reduce: %{total: 0} do
-        acc ->
-          acc = Map.update!(acc, :total, &(&1 + 1))
-          if capped?(h.tags), do: Map.update(acc, h.definition_hash, 1, &(&1 + 1)), else: acc
+        acc -> count(acc, h.definition_hash, h.tags)
       end
 
     %{state | counts: counts, stale: MapSet.new(old, & &1.name)}
@@ -804,30 +774,10 @@ defmodule Lookback.Flusher do
     if match?({Store.File, _}, state.config.store), do: age_out(state, minute), else: state
   end
 
-  # Deletes series files not written for longer than their longest tier, so
-  # every row in them is past retention. Works from the directory listing, so
-  # a file whose header cannot be read, such as one from a newer format
-  # version, expires as well, measured against the configured tiers.
+  # Deletes series files whose rows are all past retention.
   defp age_out(state, minute) do
-    dir = Path.join(state.config.dir, "series")
-
-    files =
-      case File.ls(dir) do
-        {:ok, files} -> files
-        {:error, _} -> []
-      end
-
-    gone =
-      for file <- files,
-          Path.extname(file) == ".lkb",
-          id = Path.rootname(file),
-          path = Path.join(dir, file),
-          minute - mtime(path) > retention(state, id) do
-        File.rm(path)
-        :ets.delete(state.meta, {:series, id})
-        id
-      end
-
+    gone = Store.File.age_out(state.config.dir, minute, &retention(state, &1))
+    Enum.each(gone, &:ets.delete(state.meta, {:series, &1}))
     %{state | seen: Map.drop(state.seen, gone)}
   end
 
