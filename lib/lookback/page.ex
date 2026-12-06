@@ -27,6 +27,8 @@ defmodule Lookback.Page do
   @uplot Path.expand("../../priv/uplot", __DIR__)
   @hook Path.expand("page.js", __DIR__)
   @external_resource @hook
+  @external_resource Path.join(@uplot, "uPlot.iife.min.js")
+  @external_resource Path.join(@uplot, "uPlot.min.css")
   @uplot_js File.read!(Path.join(@uplot, "uPlot.iife.min.js"))
   @uplot_css File.read!(Path.join(@uplot, "uPlot.min.css"))
   @hook_js File.read!(@hook)

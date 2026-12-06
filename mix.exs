@@ -23,7 +23,7 @@ defmodule Lookback.MixProject do
     [
       licenses: ["MIT"],
       links: %{"GitHub" => @source_url},
-      files: ~w(lib guides mix.exs README.md LICENSE)
+      files: ~w(lib priv guides mix.exs README.md LICENSE)
     ]
   end
 
@@ -31,8 +31,8 @@ defmodule Lookback.MixProject do
     [
       main: "readme",
       source_ref: "v#{@version}",
-      extras: ["README.md" | Path.wildcard("guides/*.md")],
-      groups_for_extras: [Guides: Path.wildcard("guides/*.md")],
+      extras: ["README.md" | Enum.sort(Path.wildcard("guides/*.md"))],
+      groups_for_extras: [Guides: Enum.sort(Path.wildcard("guides/*.md"))],
       assets: %{"guides/images" => "images"}
     ]
   end
