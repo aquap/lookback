@@ -49,5 +49,30 @@ defmodule TestApp.FailController do
   def show(_conn, %{"kind" => "missing"}), do: raise(TestApp.NotFound)
   def show(_conn, %{"kind" => "throw"}), do: throw(:boom)
   def show(conn, %{"kind" => "sent"}), do: Plug.Conn.send_resp(conn, 500, "failed")
+
+  # Two queries in the request process and three in parallel tasks, as Ecto
+  # runs a preload of several associations.
+  def show(conn, %{"kind" => "queries"}) do
+    TestApp.Repo.query("posts")
+    TestApp.Repo.query(nil)
+    Task.async_stream(~w(comments tags authors), &TestApp.Repo.query/1) |> Stream.run()
+    Plug.Conn.send_resp(conn, 200, "ok")
+  end
+
   def show(conn, _params), do: Plug.Conn.send_resp(conn, 200, "ok")
+end
+
+defmodule TestApp.Repo do
+  # Stands in for an Ecto repo: its config and its query telemetry event.
+  def config, do: [telemetry_prefix: [:test_app, :repo]]
+
+  def query(source) do
+    ms = System.convert_time_unit(2, :millisecond, :native)
+
+    :telemetry.execute(
+      [:test_app, :repo, :query],
+      %{total_time: ms, query_time: ms, queue_time: 0, decode_time: 0},
+      %{source: source}
+    )
+  end
 end

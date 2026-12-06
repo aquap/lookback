@@ -151,6 +151,37 @@ defmodule Lookback.RecordingTest do
     assert [%{label: "/fail/:kind", count: 1, share: 0.125}] = sent.series
   end
 
+  test "queries and database time per request, including queries in tasks, by route", %{
+    tmp_dir: dir
+  } do
+    stop_supervised!(TestApp.Telemetry)
+
+    metrics =
+      Lookback.Metrics.phoenix() ++
+        Lookback.Metrics.requests([TestApp.Repo]) ++ Lookback.Metrics.repo(TestApp.Repo)
+
+    start_supervised!(
+      {TestApp.Telemetry, otp_app: :lookback, path: dir, ticker: false, metrics: metrics}
+    )
+
+    t0 = div(System.os_time(:second), 60) * 60 - 10 * 60
+    fail("queries")
+    :sys.get_state(Flusher.name(Lookback))
+    Flusher.tick(Lookback, at: t0)
+    for _ <- 1..3, do: fail("queries")
+    Flusher.tick(Lookback, at: t0 + 60)
+
+    [queries, db_time] = Lookback.Metrics.requests([TestApp.Repo])
+    assert [%{label: "/fail/:kind", measurement: q}] = Lookback.metrics_history(queries)
+    assert_in_delta q, 5, 5 * 0.05
+    assert [%{measurement: ms}] = Lookback.metrics_history(db_time)
+    assert_in_delta ms, 10, 10 * 0.05
+
+    query_time = Enum.find(metrics, &(&1.name == [:test_app, :repo, :query, :query_time]))
+    sources = Lookback.metrics_history(query_time) |> Enum.map(& &1.label) |> Enum.sort()
+    assert sources == ~w(authors comments posts raw tags)
+  end
+
   defp fail(kind) do
     try do
       get(build_conn(), "/fail/#{kind}")

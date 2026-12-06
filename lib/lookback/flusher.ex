@@ -56,7 +56,8 @@ defmodule Lookback.Flusher do
     groups = groups(specs)
 
     handlers =
-      attach(config.name, groups, %{parity: parity, series: series, last: last, flusher: self()})
+      attach(config.name, groups, %{parity: parity, series: series, last: last, flusher: self()}) ++
+        attach_requests(config)
 
     state = %{
       config: config,
@@ -177,6 +178,16 @@ defmodule Lookback.Flusher do
 
       id
     end)
+  end
+
+  # Queries per request, when a metric lists the repos' query events.
+  defp attach_requests(config) do
+    case config.metrics
+         |> Enum.flat_map(&(&1.reporter_options[:query_events] || []))
+         |> Enum.uniq() do
+      [] -> []
+      events -> Lookback.Requests.attach(config.name, events)
+    end
   end
 
   @impl true
@@ -743,8 +754,10 @@ defmodule Lookback.Flusher do
     {rows, %{entry | aggs: aggs, last: bucket.last, events?: bucket.count > 0}}
   end
 
+  # Zero is below any log-scale range but is a real value (a request with no
+  # queries), so it does not count as clamped.
   defp clamped?(%{min: min, max: max}, {low, gamma, buckets}) when min != nil,
-    do: min < low or max > low * gamma ** (buckets - 1)
+    do: (min < low and min > 0) or max > low * gamma ** (buckets - 1)
 
   defp clamped?(_bucket, _histogram), do: false
 

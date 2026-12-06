@@ -39,19 +39,61 @@ defmodule Lookback.Metrics do
     ]
   end
 
-  @doc "Query timings for one Ecto repo, using its `:telemetry_prefix`."
+  @doc """
+  Query timings for one Ecto repo, using its `:telemetry_prefix`. Query time
+  is tagged by `:source`, the table in the query's FROM clause, or `"raw"`
+  for SQL sent through `Repo.query`.
+  """
   def repo(repo) do
-    prefix =
-      repo.config()
-      |> Keyword.get_lazy(:telemetry_prefix, fn ->
-        repo |> Module.split() |> Enum.map(&Macro.underscore/1)
-      end)
-      |> Enum.join(".")
+    prefix = repo |> prefix() |> Enum.join(".")
 
     for m <- ~w(total_time query_time queue_time decode_time) do
-      summary("#{prefix}.query.#{m}", unit: {:native, :millisecond})
+      if m == "query_time",
+        do:
+          summary("#{prefix}.query.#{m}",
+            unit: {:native, :millisecond},
+            tags: [:source],
+            tag_values: &source/1
+          ),
+        else: summary("#{prefix}.query.#{m}", unit: {:native, :millisecond})
     end
   end
+
+  @doc """
+  Queries and database time per request, by route, counted across the
+  repos' query events, including queries run in tasks the request starts.
+  """
+  def requests(repos) do
+    events = Enum.map(repos, &(prefix(&1) ++ [:query]))
+
+    for {name, opts} <- [
+          {"phoenix.request.queries", []},
+          {"phoenix.request.db_time", [unit: {:native, :millisecond}]}
+        ] do
+      distribution(
+        name,
+        [
+          event_name: [:lookback, :request, :stop],
+          tags: [:route],
+          reporter_options: [query_events: events]
+        ] ++ opts
+      )
+    end
+  end
+
+  defp prefix(repo) do
+    repo.config()
+    |> Keyword.get_lazy(:telemetry_prefix, fn ->
+      repo |> Module.split() |> Enum.map(&Macro.underscore/1)
+    end)
+    |> Enum.map(&to_atom/1)
+  end
+
+  defp to_atom(a) when is_atom(a), do: a
+  defp to_atom(s), do: String.to_atom(s)
+
+  @doc false
+  def source(metadata), do: Map.put(metadata, :source, metadata[:source] || "raw")
 
   @doc "VM memory and run queues, from `:telemetry_poller`'s default measurements."
   def vm do
@@ -64,7 +106,7 @@ defmodule Lookback.Metrics do
   end
 
   @doc """
-  `phoenix/0`, `repo/1` for each repo in the app's `:ecto_repos`, and `vm/0`.
+  `phoenix/0`, `requests/1` and `repo/1` for each repo in the app's `:ecto_repos`, and `vm/0`.
   The app is the running Lookback's `:otp_app`, or else the caller's application.
   """
   def default, do: default(otp_app())
@@ -72,7 +114,8 @@ defmodule Lookback.Metrics do
   @doc false
   def default(otp_app) do
     repos = if otp_app, do: Application.get_env(otp_app, :ecto_repos, []), else: []
-    phoenix() ++ Enum.flat_map(repos, &repo/1) ++ vm()
+    requests = if repos == [], do: [], else: requests(repos)
+    phoenix() ++ requests ++ Enum.flat_map(repos, &repo/1) ++ vm()
   end
 
   @doc "The list the running Lookback records, so LiveDashboard and Lookback share it."
