@@ -75,13 +75,19 @@ defmodule Lookback.Events do
     ArgumentError -> nil
   end
 
-  @doc "SHA-256 over the sorted `{module, md5}` of every module in `app`."
+  @doc """
+  SHA-256 over the sorted `{module, md5}` of every module in `app`, the name
+  and version of every loaded application, and the OTP release, so that a
+  dependency or OTP upgrade changes it too. Only the host's own modules are
+  hashed: reading a module's checksum loads it, which under `mix run` would
+  load every dependency module.
+  """
   def fingerprint(app) do
     modules = Application.spec(app, :modules) || []
+    apps = for {name, _, vsn} <- Application.loaded_applications(), do: {name, vsn}
 
-    modules
-    |> Enum.sort()
-    |> Enum.map(&{&1, md5(&1)})
+    {Enum.sort(Enum.map(modules, &{&1, md5(&1)})), Enum.sort(apps),
+     :erlang.system_info(:otp_release)}
     |> :erlang.term_to_binary()
     |> then(&:crypto.hash(:sha256, &1))
     |> Base.encode16(case: :lower)
@@ -93,14 +99,22 @@ defmodule Lookback.Events do
     UndefinedFunctionError -> nil
   end
 
-  @doc "The events to append at boot, given the log so far."
-  def boot_events(log, fingerprint, vsn, now) do
-    boot = {now, :boot, %{fingerprint: fingerprint}}
+  @doc """
+  The events to append at boot, given the log so far. A boot is a release
+  when the fingerprint or the host's `:release` value differs from the
+  previous boot's, else a restart.
+  """
+  def boot_events(log, fingerprint, vsn, release, now) do
+    boot = {now, :boot, %{fingerprint: fingerprint, release: release}}
 
     case log |> Enum.filter(&match?({_, :boot, _}, &1)) |> List.last() do
-      nil -> [boot]
-      {_, :boot, %{fingerprint: ^fingerprint}} -> [boot, {now, :restart, %{}}]
-      _ -> [boot, {now, :deploy, %{fingerprint: fingerprint, vsn: vsn}}]
+      nil ->
+        [boot]
+
+      {_, :boot, previous} ->
+        if previous[:fingerprint] == fingerprint and previous[:release] == release,
+          do: [boot, {now, :restart, %{}}],
+          else: [boot, {now, :deploy, %{fingerprint: fingerprint, vsn: vsn, release: release}}]
     end
   end
 end

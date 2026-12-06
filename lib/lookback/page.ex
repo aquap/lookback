@@ -413,14 +413,24 @@ defmodule Lookback.Page do
   defp markers(lookback, from, to, shown) do
     for {at, kind, data} <- Lookback.events(from, to, lookback),
         Atom.to_string(kind) in shown do
-      %{at: at, kind: kind, label: marker_label(kind, data)}
+      %{at: at, kind: kind, label: marker_label(kind, data), detail: marker_detail(kind, data)}
     end
   end
 
-  defp marker_label(:deploy, data), do: "release #{data[:vsn]}"
+  # A release is named by the host's :release value, else by its fingerprint.
+  defp marker_label(:deploy, data),
+    do: "release #{data[:vsn]} #{String.slice(data[:release] || data[:fingerprint] || "", 0, 7)}"
+
   defp marker_label(:restart, _data), do: "restart"
   defp marker_label(:migration, data), do: "migration #{data[:version]}"
   defp marker_label(:mark, data), do: data[:label]
+
+  defp marker_detail(:deploy, %{release: r}) when is_binary(r), do: r
+
+  defp marker_detail(:deploy, data),
+    do: data[:fingerprint] && "fingerprint #{String.slice(data[:fingerprint], 0, 12)}"
+
+  defp marker_detail(_kind, _data), do: nil
 
   defp groups(metrics) do
     metrics

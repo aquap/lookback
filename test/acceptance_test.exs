@@ -215,6 +215,29 @@ defmodule Lookback.AcceptanceTest do
 
   # Switches a chart with several series to p50 and returns the redrawn payload;
   # a chart with one series already carries every column.
+  test "a release marker is named by :release, with the full value on hover", %{tmp_dir: dir} do
+    stop_supervised!(TestApp.Telemetry)
+    opts = [otp_app: :lookback, path: dir, ticker: false, store: :file]
+    start_supervised!({TestApp.Telemetry, [release: "1111111aaaa"] ++ opts})
+    stop_supervised!(TestApp.Telemetry)
+    start_supervised!({TestApp.Telemetry, [release: "2222222bbbb"] ++ opts})
+
+    now = System.os_time(:second)
+    metric = hd(Lookback.Metrics.default())
+
+    row = fn _t ->
+      %{count: 10, sum: 100.0, min: 1.0, max: 20.0, p50: 9.0, p90: 15.0, p99: 19.0, p999: 20.0}
+    end
+
+    History.write(Lookback, metric, %{}, 60, (now - 1_800)..(now - 120), row)
+
+    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=1h")
+    assert_push_event view, "lookback:data", %{id: @chart, markers: markers}
+
+    assert [%{label: "release 0.1.0 2222222", detail: "2222222bbbb"}] =
+             Enum.filter(markers, &(&1.kind == :deploy))
+  end
+
   defp p50(view, %{series: [_, _ | _]}) do
     render_hook(view, "lookback:measure", %{"chart" => @chart, "measure" => "p50"})
 

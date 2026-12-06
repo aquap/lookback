@@ -125,11 +125,23 @@ defmodule Lookback.Flusher do
           if(opts[:host_metrics], do: Lookback.Host.metrics(), else: []),
       tiers: tiers,
       quiet: quiet(tiers),
+      release: release(opts[:release]),
       max_series: Keyword.get(opts, :max_series, 300),
       max_series_per_metric: Keyword.get(opts, :max_series_per_metric, 50),
       repos: if(Keyword.get(opts, :migrations, true), do: Migrations.repos(otp_app), else: [])
     }
   end
+
+  # The host's release identifier, such as a commit SHA, as a short string.
+  defp release(nil), do: nil
+
+  defp release(value),
+    do:
+      value
+      |> to_string()
+      |> String.trim()
+      |> binary_slice(0, 100)
+      |> then(&if(&1 == "", do: nil, else: &1))
 
   # A value with no event for the span of the tier before the coarsest (30 days
   # by default) gives up its cap slot.
@@ -232,7 +244,13 @@ defmodule Lookback.Flusher do
 
     record_events(
       state,
-      Events.boot_events(log, Events.fingerprint(app), vsn, System.os_time(:second))
+      Events.boot_events(
+        log,
+        Events.fingerprint(app),
+        vsn,
+        state.config.release,
+        System.os_time(:second)
+      )
     )
 
     {:noreply, state}

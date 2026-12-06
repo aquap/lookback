@@ -7,15 +7,17 @@ defmodule Lookback.EventsTest do
 
   @moduletag :tmp_dir
 
-  defp start(dir) do
+  defp start(dir, opts \\ []) do
     start_supervised!(
       {Lookback,
-       otp_app: :lookback,
-       store: :file,
-       host_metrics: false,
-       path: dir,
-       ticker: false,
-       metrics: []}
+       [
+         otp_app: :lookback,
+         store: :file,
+         host_metrics: false,
+         path: dir,
+         ticker: false,
+         metrics: []
+       ] ++ opts}
     )
 
     :sys.get_state(Flusher.name(Lookback))
@@ -66,6 +68,36 @@ defmodule Lookback.EventsTest do
 
     assert details == %{count: 2, reasons: %{unknown_version: 1, corrupt: 1}}
     assert File.exists?(newer)
+  end
+
+  test "a new :release value is a release even when the code is unchanged", %{tmp_dir: dir} do
+    start(dir, release: "3f9e2c1d0b")
+    stop_supervised!(Lookback)
+    start(dir, release: "3f9e2c1d0b")
+    stop_supervised!(Lookback)
+    start(dir, release: "a1b2c3d4e5")
+
+    assert [:boot, :boot, :restart, :boot, :deploy] == kinds()
+
+    assert [{_, :deploy, %{release: "a1b2c3d4e5", vsn: "0.1.0"}}] =
+             Enum.filter(
+               Lookback.events(0, System.os_time(:second) + 1),
+               &(elem(&1, 1) == :deploy)
+             )
+  end
+
+  test "the fingerprint covers loaded applications and the OTP release" do
+    fp = Events.fingerprint(:lookback)
+    # A dependency upgrade shows as a newly loaded application or version.
+    :ok = :application.load({:application, :fingerprint_dep, vsn: ~c"1.2.0", modules: []})
+
+    try do
+      refute Events.fingerprint(:lookback) == fp
+    after
+      Application.unload(:fingerprint_dep)
+    end
+
+    assert Events.fingerprint(:lookback) == fp
   end
 
   test "marks and warnings are appended", %{tmp_dir: dir} do

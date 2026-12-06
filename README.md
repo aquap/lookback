@@ -37,7 +37,7 @@ A Lookback failure never stops the application. If it cannot start, it logs why 
 The page has a tab per metric group and one chart per metric. Ranges run from 1 hour to 13 months. Dragging across a chart zooms every chart on the page and reloads finer data where the storage still holds it; double-click returns to the selected range. A range view ending now redraws as each minute closes.
 
 - **Compare** draws the previous period, the same window last week, or the same window 364 days ago as dashed lines.
-- **Markers** draw releases (detected at boot from a change in the application's code), restarts, migrations (read from `schema_migrations`) and manual marks. Each kind has a toolbar button. `Lookback.mark("load test")` adds a manual mark.
+- **Markers** draw releases (detected at boot from a change in the application's code, its dependencies' versions, the OTP release or the `:release` value; labelled `release <vsn> <id>`, where `<id>` is the start of `:release` or of the code fingerprint), restarts, migrations (read from `schema_migrations`) and manual marks. Each kind has a toolbar button. `Lookback.mark("load test")` adds a manual mark.
 - **Series.** A tagged metric shows the "all" series and the busiest series by mean, up to 10 lines. The selector above the chart picks others.
 - **Warnings** appear in a panel at the top when something needs attention: storage on a temporary or container filesystem, an unwritable directory, a series cap reached, or a changed metric definition.
 
@@ -75,6 +75,7 @@ All options go in the child spec, for example `{Lookback, path: "/var/lib/lookba
 | `:host_metrics` | `true` | Record CPU, memory and disk through `:os_mon` |
 | `:migrations` | `true` | Mark migrations from each repo's `schema_migrations` |
 | `:store` | `:file`, or `:memory` under `mix test` | Where rows are kept |
+| `:release` | none | Release identifier such as a commit SHA, e.g. `System.get_env("GIT_SHA")`; names release markers and marks a redeploy of unchanged code |
 | `:instance` | none | Distinguishes two instances of one app sharing a `:path` |
 | `:name` | `Lookback` | Registered name, for running more than one Lookback |
 
