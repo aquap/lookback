@@ -18,10 +18,10 @@ Keep compare on **week** and the range around the release.
 
 ## Reading the charts
 
-![Queries per request by route over 7 days; /feed rises from 4 to 40 after a release](images/02-queries-per-request.png)
+![Queries per request by route over 7 days; /feed rises tenfold after a release](images/02-queries-per-request.png)
 
 1. The release marker.
-2. `/feed` after the release. The line is the p99: before the release, 99% of `/feed` requests ran 10 queries or fewer, and afterwards 100 or fewer. The table's mean column shows the typical request going from 4 queries to 40. A tenfold rise in queries for the same page usually means an N+1, where the page loads a list and then runs one more query for each item in it.
+2. `/feed` after the release. The line is the p99: before the release, 99% of `/feed` requests ran 10 queries or fewer, and afterwards 100 or fewer. In the table, the mean column shows that the typical `/feed` request now runs 40 queries. A tenfold rise in queries for the same page usually means an N+1, where the page loads a list and then runs one more query for each item in it.
 3. `/feed`'s row, ranked first by change against the week before; the other routes have not moved.
 
 ![Query time by table over 7 days; one table rises at a migration marker](images/02-query-time-by-table.png)
