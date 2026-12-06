@@ -131,6 +131,7 @@ defmodule Lookback.Flusher do
         opts[:metrics] ++
           if(opts[:host_metrics], do: Lookback.Host.metrics(), else: []),
       tiers: tiers,
+      timezone: Lookback.Days.zone(opts[:timezone]),
       quiet: quiet(tiers),
       release: release(opts[:release]),
       pools: opts[:pools],

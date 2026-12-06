@@ -81,7 +81,9 @@ defmodule Lookback.Upgrade do
          {:ok, bin} <- read_close(fd) do
       case {Header.peek_version(bin), Header.decode("x", bin)} do
         {v, {:ok, h}} ->
-          same = h.fields == Row.layout(h.kind) and Enum.map(h.tiers, &{&1.step, &1.length}) == tiers
+          same =
+            h.fields == Row.layout(h.kind) and Enum.map(h.tiers, &{&1.step, &1.length}) == tiers
+
           if same, do: :keep, else: {:aside, v}
 
         {v, _} when is_integer(v) ->

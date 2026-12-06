@@ -31,7 +31,21 @@ defmodule Lookback.Chart do
     [first | _] = headers
     step = tier(first.tiers, Keyword.get(opts, :tier_from, from), now)
     width = step * max(1, ceil((to - from) / step / @buckets))
-    from = div(from, width) * width
+
+    days =
+      days(
+        config,
+        width,
+        step,
+        max(from, now - span(Enum.map(first.tiers, &{&1.step, &1.length}))),
+        min(to, now + 86_400)
+      )
+
+    {from, width} =
+      if days,
+        do: {hd(days), 86_400 * ceil(width / 86_400)},
+        else: {div(from, width) * width, width}
+
     kind = first.kind
     rows = for h <- headers, do: {h.tags, Lookback.store(config, :range, [h, step, from, to])}
 
@@ -44,7 +58,7 @@ defmodule Lookback.Chart do
       for {tags, rows} <- rows do
         groups =
           rows
-          |> Enum.chunk_by(fn {t, _} -> div(t - from, width) end)
+          |> group(days, from, width)
           |> Enum.map(fn group -> for {_t, row} <- group, row, do: row end)
 
         %{
@@ -65,7 +79,39 @@ defmodule Lookback.Chart do
       columns: columns(kind),
       series: series
     }
+    |> then(&if(days, do: Map.put(&1, :starts, Enum.drop(days, -1)), else: &1))
   end
+
+  # Display buckets of whole days start at local midnight in the configured
+  # zone, so a bucket is 23 or 25 hours across a daylight saving change.
+  # Only the stored span is split into days: a zoom can send any number.
+  defp days(config, width, step, from, to)
+       when width >= 43_200 and rem(86_400, step) == 0 and from < to do
+    tz = Map.get(config, :timezone, "Etc/UTC")
+    Lookback.Days.bounds(tz, from, to, min(ceil(width / 86_400), ceil((to - from) / 86_400)))
+  end
+
+  defp days(_config, _width, _step, _from, _to), do: nil
+
+  defp group(rows, nil, from, width),
+    do: Enum.chunk_by(rows, fn {t, _} -> div(t - from, width) end)
+
+  defp group([], _days, _from, _width), do: []
+
+  defp group(rows, [_ | ends], _from, _width) do
+    {groups, last, _} =
+      Enum.reduce(rows, {[], [], ends}, fn {t, _} = row, {groups, acc, ends} ->
+        case ends do
+          [e | rest] when t >= e -> skip(row, [Enum.reverse(acc) | groups], rest)
+          _ -> {groups, [row | acc], ends}
+        end
+      end)
+
+    Enum.reverse([Enum.reverse(last) | groups])
+  end
+
+  defp skip({t, _} = row, groups, [e | rest]) when t >= e, do: skip(row, [[] | groups], rest)
+  defp skip(row, groups, ends), do: {groups, [row], ends}
 
   defp label(tags) when tags == %{}, do: "all"
   defp label(tags), do: tags |> Enum.sort() |> Enum.map_join(" ", fn {_k, v} -> v end)

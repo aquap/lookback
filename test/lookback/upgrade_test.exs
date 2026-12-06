@@ -133,7 +133,10 @@ defmodule Lookback.UpgradeTest do
     capture_log(fn -> copy_all(state) end)
     [{_, new}] = :ets.lookup(state.meta, {:series, h.id})
     assert Enum.map(new.tiers, &{&1.step, &1.length}) == tiers
-    assert [{_, %{p99: 2.0}}] = read(dir, new, 60, @now - 1_740, @now) |> Enum.filter(&elem(&1, 1))
+
+    assert [{_, %{p99: 2.0}}] =
+             read(dir, new, 60, @now - 1_740, @now) |> Enum.filter(&elem(&1, 1))
+
     assert [{_, %{p99: 3.0}}] = read(dir, new, 600, @now - 1_200, @now - 600)
     assert File.ls!(series_dir(dir)) == ["#{h.id}.lkb"]
 

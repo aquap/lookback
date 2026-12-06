@@ -75,6 +75,7 @@ defmodule Lookback do
     instance: nil,
     store: nil,
     tiers: [{60, 2_880}, {600, 4_320}, {3_600, 9_600}],
+    timezone: nil,
     host_metrics: true,
     release: nil,
     max_series: 300,

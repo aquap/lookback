@@ -45,7 +45,8 @@ defmodule Lookback.BrowserTest do
     assert result["errors"] == []
     lines = Enum.reject(result["before"]["series"], &String.ends_with?(&1, "(low)"))
     assert ["Time", "all" | _] = lines
-    assert result["before"]["points"] in 450..500
+    # One point per local day.
+    assert result["before"]["points"] in 396..398
     assert result["after"]["step"] < result["before"]["step"]
 
     compared = chart("range=30d&compare=previous")
