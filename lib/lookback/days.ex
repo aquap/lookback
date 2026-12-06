@@ -23,6 +23,14 @@ defmodule Lookback.Days do
     end
   end
 
+  @doc "The zone's standard UTC offset in seconds, without daylight saving."
+  def offset("Etc/UTC"), do: 0
+
+  def offset(tz) do
+    {:ok, now} = DateTime.now(tz)
+    now.utc_offset
+  end
+
   @doc """
   Bucket starts every `days` days from the local midnight at or before `from`,
   through the first one at or after `to`.

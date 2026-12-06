@@ -72,36 +72,6 @@ defmodule Lookback.ChartTest do
     assert Enum.all?(Enum.reject(rest, &is_nil/1), &(&1 == 1.0))
   end
 
-  # Amsterdam's rules for the test, since Elixir ships only UTC: UTC+1, plus
-  # an hour from the last Sunday of March to the last Sunday of October, 01:00 UTC.
-  defmodule Zones do
-    @behaviour Calendar.TimeZoneDatabase
-
-    @impl true
-    def time_zone_period_from_utc_iso_days({days, {parts, ppd}}, "Test/Amsterdam"),
-      do: {:ok, period(days * 86_400 + div(parts * 86_400, ppd) - 62_167_219_200)}
-
-    def time_zone_period_from_utc_iso_days(_, _), do: {:error, :time_zone_not_found}
-
-    @impl true
-    def time_zone_periods_from_wall_datetime(naive, "Test/Amsterdam"),
-      do: {:ok, period(DateTime.to_unix(DateTime.from_naive!(naive, "Etc/UTC")) - 3_600)}
-
-    def time_zone_periods_from_wall_datetime(_, _), do: {:error, :time_zone_not_found}
-
-    defp period(t) do
-      %{year: y} = DateTime.from_unix!(t)
-      summer? = t >= switch(y, 3) and t < switch(y, 10)
-      %{utc_offset: 3_600, std_offset: if(summer?, do: 3_600, else: 0), zone_abbr: "CET"}
-    end
-
-    defp switch(year, month) do
-      last = Date.end_of_month(Date.new!(year, month, 1))
-      sunday = Date.add(last, -rem(Date.day_of_week(last), 7))
-      DateTime.new!(sunday, ~T[01:00:00]) |> DateTime.to_unix()
-    end
-  end
-
   test "at 13 months each display bucket is one day from local midnight, 23 or 25 hours across a clock change" do
     now = div(System.os_time(:second), 3_600) * 3_600
     from = now - 396 * 86_400
@@ -113,7 +83,7 @@ defmodule Lookback.ChartTest do
 
     assert Enum.all?(starts, &(rem(&1, 86_400) == 0))
 
-    Calendar.put_time_zone_database(Zones)
+    Calendar.put_time_zone_database(Lookback.Test.Zones)
     on_exit(fn -> Calendar.put_time_zone_database(Calendar.UTCOnlyTimeZoneDatabase) end)
     config = Map.put(Lookback.config(), :timezone, "Test/Amsterdam")
 

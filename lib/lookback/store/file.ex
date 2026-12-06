@@ -139,8 +139,8 @@ defmodule Lookback.Store.File do
   @doc "Rows of tier `step` for buckets in `[from, to)`, as `{t, row | nil}`."
   def range(dir, header, step, from, to) do
     tier = tier!(header, step)
-    from = div(from, step) * step
-    to = max(from, div(to + step - 1, step) * step)
+    from = Lookback.Header.start(header, step, from)
+    to = max(from, Lookback.Header.start(header, step, to + step - 1))
     n = min(div(to - from, step), tier.length)
     first = slot(tier, from)
     to = from + n * step

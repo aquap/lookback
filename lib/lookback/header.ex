@@ -20,7 +20,10 @@ defmodule Lookback.Header do
     :tiers,
     :fields,
     :created_at,
-    :definition_hash
+    :definition_hash,
+    # The time zone's standard UTC offset in seconds: bucket starts are aligned
+    # to it, so hours start on the hour in a zone such as UTC+05:30.
+    offset: 0
   ]
 
   @types [u64: 1, f64: 2, f32: 3]
@@ -50,6 +53,17 @@ defmodule Lookback.Header do
     tiers
   end
 
+  @doc """
+  Start of the bucket of `step` seconds that holds `t`: on the step grid shifted
+  by the zone's offset, so a UTC+05:30 hour starts at :30 UTC.
+  """
+  def start(%__MODULE__{offset: offset}, step, t), do: start(offset, step, t)
+
+  def start(offset, step, t) do
+    o = Integer.mod(offset, step)
+    Integer.floor_div(t - o, step) * step + o
+  end
+
   def file_size(%__MODULE__{tiers: tiers}) do
     last = List.last(tiers)
     last.offset + last.length * last.row_size
@@ -76,7 +90,7 @@ defmodule Lookback.Header do
         identity::binary, byte_size(unit)::little-16, unit::binary, min::float-little-64,
         gamma::float-little-64, buckets::little-16, length(h.tiers)::8, tiers::binary,
         length(h.fields)::8, fields::binary, h.created_at::little-signed-64,
-        h.definition_hash::binary-size(32)>>
+        h.definition_hash::binary-size(32), h.offset::little-signed-32>>
 
     body = <<body::binary, :erlang.crc32(body)::little-32>>
     <<body::binary, 0::size((@size - byte_size(body)) * 8)>>
@@ -95,8 +109,8 @@ defmodule Lookback.Header do
            rest,
          <<tiers::binary-size(n * 18), n::8, rest::binary>> <- rest,
          {:ok, fields, rest} <- fields(n, rest, []),
-         <<created_at::little-signed-64, hash::binary-size(32), crc::little-32, tail::binary>> <-
-           rest,
+         <<created_at::little-signed-64, hash::binary-size(32), offset::little-signed-32,
+           crc::little-32, tail::binary>> <- rest,
          <<body::binary-size(@size - byte_size(tail) - 4), _::binary>> <- bin,
          true <- :erlang.crc32(body) == crc,
          {name, tags} <- :erlang.binary_to_term(identity, [:safe]) do
@@ -114,7 +128,8 @@ defmodule Lookback.Header do
            ),
          fields: fields,
          created_at: created_at,
-         definition_hash: hash
+         definition_hash: hash,
+         offset: offset
        }}
     else
       _ -> {:error, :corrupt}

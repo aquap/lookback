@@ -44,7 +44,7 @@ defmodule Lookback.Series do
     |> binary_part(0, 32)
   end
 
-  def header(metric, tags, tiers, now) do
+  def header(metric, tags, tiers, now, offset \\ 0) do
     Header.new(
       id: id(metric, tags),
       name: name(metric),
@@ -54,7 +54,8 @@ defmodule Lookback.Series do
       histogram: histogram(metric),
       tiers: tiers,
       created_at: now,
-      definition_hash: definition_hash(metric)
+      definition_hash: definition_hash(metric),
+      offset: offset
     )
   end
 end

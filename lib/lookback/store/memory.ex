@@ -28,8 +28,10 @@ defmodule Lookback.Store.Memory do
 
   def range(table, header, step, from, to) do
     %{length: length} = Enum.find(header.tiers, &(&1.step == step))
-    from = div(from, step) * step
-    n = min(div(max(from, div(to + step - 1, step) * step) - from, step), length)
+    from = Lookback.Header.start(header, step, from)
+
+    n =
+      min(div(max(from, Lookback.Header.start(header, step, to + step - 1)) - from, step), length)
 
     for i <- 0..(n - 1)//1, t = from + i * step do
       case :ets.lookup(table, {header.id, step, slot(header, step, t)}) do

@@ -27,7 +27,7 @@ defmodule Lookback.Upgrade do
   Returns `{jobs, skipped}`: `jobs` are `{id, path, version}` to copy;
   `skipped` are `{id, reason}` for files left aside uncopied.
   """
-  def plan(dir, converters, tiers) do
+  def plan(dir, converters, tiers, offset \\ 0) do
     series = Path.join(dir, "series")
 
     files =
@@ -43,7 +43,7 @@ defmodule Lookback.Upgrade do
           not Regex.match?(@aside, file),
           id = Path.rootname(file),
           path = Path.join(series, file),
-          {:aside, version} <- [classify(path, tiers)] do
+          {:aside, version} <- [classify(path, tiers, offset)] do
         aside = Path.join(series, "#{id}.v#{version}.lkb")
         if File.exists?(aside), do: {id, :conflict}, else: File.rename!(path, aside) && nil
       end
@@ -76,13 +76,14 @@ defmodule Lookback.Upgrade do
 
   # :keep, {:aside, version}, or :keep for a corrupt file, which the header
   # listing reports.
-  defp classify(path, tiers) do
+  defp classify(path, tiers, offset) do
     with {:ok, fd} <- :file.open(path, [:read, :raw, :binary]),
          {:ok, bin} <- read_close(fd) do
       case {Header.peek_version(bin), Header.decode("x", bin)} do
         {v, {:ok, h}} ->
           same =
-            h.fields == Row.layout(h.kind) and Enum.map(h.tiers, &{&1.step, &1.length}) == tiers
+            h.fields == Row.layout(h.kind) and h.offset == offset and
+              Enum.map(h.tiers, &{&1.step, &1.length}) == tiers
 
           if same, do: :keep, else: {:aside, v}
 
@@ -123,9 +124,11 @@ defmodule Lookback.Upgrade do
 
       writes =
         for tier <- header.tiers,
-            from = div(now, tier.step) * tier.step - tier.step * (tier.length - 1),
+            from = Header.start(header, tier.step, now) - tier.step * (tier.length - 1),
             have = valid(dir, header, tier.step, from, now),
             {step, t, row} <- rows,
+            # A row from another zone offset moves to the bucket that holds its start.
+            t = Header.start(header, step, t),
             step == tier.step and t >= from and t <= now and not MapSet.member?(have, t),
             do: {header, step, t, row}
 
@@ -178,7 +181,7 @@ defmodule Lookback.Upgrade do
     old = struct!(Header, %{attrs | id: Path.basename(path, ".lkb")} |> Map.delete(:path))
 
     for tier <- old.tiers,
-        from = div(now, tier.step) * tier.step - tier.step * (tier.length - 1),
+        from = Header.start(old, tier.step, now) - tier.step * (tier.length - 1),
         {t, row} <- Store.File.range(dir, old, tier.step, from, now + tier.step),
         row,
         do: {tier.step, t, row}

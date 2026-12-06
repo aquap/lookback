@@ -121,6 +121,7 @@ defmodule Lookback.Flusher do
     root = opts[:path] || :filename.basedir(:user_data, "lookback")
     app_dir = Enum.join([otp_app | List.wrap(opts[:instance])], "-")
     tiers = opts[:tiers]
+    timezone = Lookback.Days.zone(opts[:timezone])
 
     %{
       name: opts[:name],
@@ -131,7 +132,8 @@ defmodule Lookback.Flusher do
         opts[:metrics] ++
           if(opts[:host_metrics], do: Lookback.Host.metrics(), else: []),
       tiers: tiers,
-      timezone: Lookback.Days.zone(opts[:timezone]),
+      timezone: timezone,
+      offset: Lookback.Days.offset(timezone),
       quiet: quiet(tiers),
       release: release(opts[:release]),
       pools: opts[:pools],
@@ -236,7 +238,8 @@ defmodule Lookback.Flusher do
              histogram: attrs.histogram,
              tiers: config.tiers,
              created_at: attrs.created_at,
-             definition_hash: attrs.definition_hash
+             definition_hash: attrs.definition_hash,
+             offset: config.offset
            ),
          :ok <- Store.File.create(config.dir, header) do
       :ets.insert(state.meta, {{:series, id}, header})
@@ -287,7 +290,9 @@ defmodule Lookback.Flusher do
 
     if Lookback.Ephemeral.path?(dir), do: warn(state, :ephemeral_path, %{path: dir})
 
-    {jobs, aside} = Upgrade.plan(dir, state.config.converters, state.config.tiers)
+    {jobs, aside} =
+      Upgrade.plan(dir, state.config.converters, state.config.tiers, state.config.offset)
+
     {headers, skipped} = Enum.split_with(Store.File.headers(dir), &match?({:ok, _}, &1))
     {state, failed} = start_copies(state, jobs)
 
@@ -701,7 +706,7 @@ defmodule Lookback.Flusher do
         {:ok, header}
 
       [] ->
-        header = Series.header(metric, tags, state.config.tiers, now)
+        header = Series.header(metric, tags, state.config.tiers, now, state.config.offset)
 
         case store(state.config, :create, [header]) do
           :ok ->
@@ -810,7 +815,7 @@ defmodule Lookback.Flusher do
 
     {rows, aggs} =
       Enum.flat_map_reduce(header.tiers, entry.aggs, fn %{step: step}, aggs ->
-        start = div(minute, step) * step
+        start = Header.start(header, step, minute)
 
         {stale, agg} =
           case aggs do
@@ -845,7 +850,7 @@ defmodule Lookback.Flusher do
     [%{step: fine} | _] = header.tiers
 
     for %{step: step} <- header.tiers, into: %{} do
-      start = div(minute, step) * step
+      start = Header.start(header, step, minute)
 
       agg =
         for {_t, row} <- store(state.config, :range, [header, fine, start, minute + 60]),

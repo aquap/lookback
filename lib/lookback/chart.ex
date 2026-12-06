@@ -44,7 +44,7 @@ defmodule Lookback.Chart do
     {from, width} =
       if days,
         do: {hd(days), 86_400 * ceil(width / 86_400)},
-        else: {div(from, width) * width, width}
+        else: {grid(from, first.offset, step, width), width}
 
     kind = first.kind
     rows = for h <- headers, do: {h.tags, Lookback.store(config, :range, [h, step, from, to])}
@@ -92,6 +92,12 @@ defmodule Lookback.Chart do
   end
 
   defp days(_config, _width, _step, _from, _to), do: nil
+
+  # Display buckets of several rows start on the rows' grid.
+  defp grid(from, offset, step, width) do
+    o = Integer.mod(offset, step)
+    Integer.floor_div(from - o, width) * width + o
+  end
 
   defp group(rows, nil, from, width),
     do: Enum.chunk_by(rows, fn {t, _} -> div(t - from, width) end)
