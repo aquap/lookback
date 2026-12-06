@@ -307,7 +307,9 @@ defmodule Lookback.AcceptanceTest do
     {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=1h")
     assert_push_event view, "lookback:data", %{id: @chart, markers: markers}
 
-    assert [%{label: "release 0.1.0 2222222", detail: "2222222bbbb"}] =
+    label = "release #{Application.spec(:lookback, :vsn)} 2222222"
+
+    assert [%{label: ^label, detail: "2222222bbbb"}] =
              Enum.filter(markers, &(&1.kind == :deploy))
   end
 

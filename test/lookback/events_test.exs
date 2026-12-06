@@ -46,7 +46,9 @@ defmodule Lookback.EventsTest do
     :ok = Events.append(app_dir, [{1, :boot, %{fingerprint: "old"}}])
     start(dir)
 
-    assert [{_, :deploy, %{vsn: "0.1.0", fingerprint: fp}}] =
+    vsn = to_string(Application.spec(:lookback, :vsn))
+
+    assert [{_, :deploy, %{vsn: ^vsn, fingerprint: fp}}] =
              Enum.filter(
                Lookback.events(0, System.os_time(:second) + 1),
                &(elem(&1, 1) == :deploy)
@@ -83,7 +85,9 @@ defmodule Lookback.EventsTest do
 
     assert [:boot, :boot, :restart, :boot, :deploy] == kinds()
 
-    assert [{_, :deploy, %{release: "a1b2c3d4e5", vsn: "0.1.0"}}] =
+    vsn = to_string(Application.spec(:lookback, :vsn))
+
+    assert [{_, :deploy, %{release: "a1b2c3d4e5", vsn: ^vsn}}] =
              Enum.filter(
                Lookback.events(0, System.os_time(:second) + 1),
                &(elem(&1, 1) == :deploy)
