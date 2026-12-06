@@ -1,0 +1,32 @@
+# A route got slower
+
+Someone says the app feels slow, or that one page does. Lookback can usually tell you which route, since when, and whether a release lines up with it.
+
+## Where to look
+
+Open the Lookback page in LiveDashboard and pick the **phoenix** tab. The chart titled `phoenix.router_dispatch.stop.duration` holds request latency per route. Set the range to **24h** (or **7d** if the complaint is vague about when it started) and set compare to **week**.
+
+With compare on, the table under the chart is ranked by change against the same window a week earlier, and its caption says so. A week is the right comparison for most apps, because Monday morning is compared with last Monday morning rather than with Sunday night. The route that got slower is usually in the first row, with its "vs week" figure beside it.
+
+The chart draws each route's p99 by default. The radio buttons in each table row switch that route to another measure (p50, p90, max and so on), and clicking a measure's column heading switches every route at once. A p99 that rose while the p50 stayed flat points at a minority of slow requests; a p50 that rose with it means the route is slower for nearly everyone.
+
+## What it looks like
+
+The slower route's line sits well above its faded week-ago line, while the "all" line barely moves. That second part catches people out. In a test with a route carrying a fifth of the traffic, its p99 tripled and the "all" p99 moved by about 1%, because the overall figure is dominated by routes that were always slow. Looking only at the endpoint chart, or at "all", is how a regression on a busy route goes unnoticed for a week.
+
+A release marker at the point where the line rises is the likely suspect, though not always the culprit. Hover over it for the release identifier and the time; clicking it centres the chart on the release.
+
+Without compare, the table ranks routes by total time spent in them over the window. A route that serves 50,000 requests at 40 ms ranks above one that serves five requests at 2 seconds, which is generally the right order for deciding where time goes.
+
+## What Lookback cannot tell you
+
+It cannot tell you which users were affected, since it has no notion of users. It also cannot tell you why the route is slower. For that, go to [Slower after a release: code or database?](02-code-or-database.md).
+
+## From code
+
+```elixir
+Lookback.query("phoenix.router_dispatch.stop.duration",
+  from: DateTime.add(DateTime.utc_now(), -1, :day), compare: :week)
+```
+
+The first series after "all" is the one with the largest change. Its `change` field is relative (2.0 means it doubled), and `markers` lists the releases in the window.

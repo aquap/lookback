@@ -8,7 +8,26 @@ defmodule Lookback.MixProject do
       elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
-      deps: deps()
+      deps: deps(),
+      description: "Thirteen months of LiveDashboard metrics history, stored on local disk.",
+      package: package(),
+      docs: docs()
+    ]
+  end
+
+  defp package do
+    [
+      licenses: ["MIT"],
+      links: %{"GitHub" => "https://github.com/aquap/lookback"},
+      files: ~w(lib guides mix.exs README.md LICENSE)
+    ]
+  end
+
+  defp docs do
+    [
+      main: "readme",
+      extras: ["README.md" | Path.wildcard("guides/*.md")],
+      groups_for_extras: [Guides: Path.wildcard("guides/*.md")]
     ]
   end
 
@@ -30,7 +49,8 @@ defmodule Lookback.MixProject do
       {:bandit, "~> 1.5", only: :test},
       {:lazy_html, "~> 0.1", only: :test},
       {:stream_data, "~> 1.1", only: :test},
-      {:benchee, "~> 1.3", only: :test}
+      {:benchee, "~> 1.3", only: :test},
+      {:ex_doc, "~> 0.34", only: :dev, runtime: false}
     ]
   end
 end

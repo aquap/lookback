@@ -1,0 +1,34 @@
+# A year of growth
+
+How has load grown over the year, and is the machine keeping up? Lookback keeps hourly rows for 400 days, which is enough to compare this month with the same month last year.
+
+## Where to look
+
+Set the range to **13mo**. Useful charts:
+
+- The requests chart on the **phoenix** tab: the "all" line is total traffic.
+- `lookback.host.cpu.utilisation`, `lookback.host.memory.used` and `lookback.host.disk.free` on the **lookback** tab.
+- `lookback.repo.pool.busy`, if the app has a database.
+
+With compare set to **year**, each chart also draws the same window 364 days earlier. 364 rather than 365, so that weekdays line up.
+
+## What it looks like
+
+At 13 months each point covers about 20 hours, drawn as a band from its lowest to its highest hour, so daily cycles become a band and the weekly peaks form its upper edge. Plan from that upper edge, since the mean tends to hide the busy hours that cause trouble.
+
+Release markers become dense at this range. When their labels do not all fit in one row, only the first and last release in view keep a label; the rest show as lines with the label on hover. Zooming in brings the labels back.
+
+## What Lookback cannot tell you
+
+- A forecast. The trend can usually be judged by eye from the upper edge of the band.
+- Anything older than 400 days, which is the longest stored tier.
+- Growth on other machines: each node records only itself.
+
+## From code
+
+```elixir
+Lookback.query("phoenix.endpoint.stop.count",
+  from: DateTime.add(DateTime.utc_now(), -396, :day), points: 56)
+```
+
+Fifty-six points over 13 months is roughly one a week.
