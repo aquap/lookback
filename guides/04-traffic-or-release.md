@@ -29,7 +29,7 @@ The trap is a release that happens to land just before a busy period. In one tes
 
 If it turns out to be traffic, [Checking performance headroom](06-headroom.md) shows how close the app came to its limits.
 
-## What Lookback cannot tell you
+## What Lookback can't tell you
 
 Where the extra traffic came from. Lookback records no client, referrer or user data.
 

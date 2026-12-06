@@ -37,7 +37,7 @@ Typically the 5xx line rises at a release marker and falls at the next one, the 
 
 The status chart counts what the client received, including 404s for paths with no route and 403s from a failed CSRF check, which never reach a controller. Static files and the LiveView websocket do not pass through it.
 
-## What Lookback cannot tell you
+## What Lookback can't tell you
 
 - The exception message and stack trace. The time window from the chart will usually find them in your logs or error tracker.
 - Which users were affected.

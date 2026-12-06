@@ -22,7 +22,7 @@ A leak in an app that restarts on each release looks like a sawtooth: memory dro
 
 If memory climbs for weeks with no restarts at all, the sawtooth is missing and the line simply rises; the same reasoning applies to its overnight lows.
 
-## What Lookback cannot tell you
+## What Lookback can't tell you
 
 Which process or ETS table holds the memory. Lookback records the total only. On the running node, LiveDashboard's **Processes** and **ETS** pages, sorted by memory, usually find the culprit within a minute or two.
 

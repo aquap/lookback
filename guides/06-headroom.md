@@ -31,7 +31,7 @@ The pool size is in the release marker's tooltip, for example "MyApp.Repo pool 1
 
 Whichever resource gets closest to its limit at the weekly peak is the one to plan for first. On many small Phoenix apps that turns out to be the pool rather than the CPU, which is cheap to fix by raising `pool_size`, provided the database can take the extra connections.
 
-## What Lookback cannot tell you
+## What Lookback can't tell you
 
 - Spikes shorter than the 10-second sample. A pool that fills for two seconds may show no queue, though `queue_time` per query still records the wait.
 - Busy connections read high while connections reconnect during a database outage; the outage itself shows in errors and query times.

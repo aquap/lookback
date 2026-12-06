@@ -28,7 +28,7 @@ A release marker at the point where the line rises is the likely suspect, though
 
 Without compare, the table ranks routes by total time spent in them over the window. A route that serves 50,000 requests at 40 ms ranks above one that serves five requests at 2 seconds, which is generally the right order for deciding where time goes.
 
-## What Lookback cannot tell you
+## What Lookback can't tell you
 
 It cannot tell you which users were affected, since it has no notion of users. It also cannot tell you why the route is slower. For that, go to [Code or database regression?](02-code-or-database.md).
 

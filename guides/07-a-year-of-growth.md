@@ -27,7 +27,7 @@ At 13 months each point covers about 20 hours, drawn as a band from its lowest t
 
 Release markers become dense at this range. When their labels do not all fit in one row, only the first and last release in view keep a label; the rest show as lines with the label on hover. Zooming in brings the labels back.
 
-## What Lookback cannot tell you
+## What Lookback can't tell you
 
 - A forecast. The trend can usually be judged by eye from the upper edge of the band.
 - Anything older than 400 days, which is the longest stored tier.

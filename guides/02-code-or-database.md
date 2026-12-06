@@ -46,7 +46,7 @@ A migration that slows one table typically shows as a rise in that table's query
 
 Queries that Ecto runs in parallel tasks, such as preloading several associations at once, are counted against the request that started them.
 
-## What Lookback cannot tell you
+## What Lookback can't tell you
 
 - The SQL statement itself. LiveDashboard's Ecto Stats page shows statements live on Postgres when `ecto_psql_extras` is installed.
 - A slow joined table other than the FROM table: a query on `posts` joining `comments` is counted under `posts`.
