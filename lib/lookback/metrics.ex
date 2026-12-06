@@ -15,11 +15,16 @@ defmodule Lookback.Metrics do
         tags: [:route],
         unit: {:native, :millisecond}
       ),
-      counter("phoenix.router_dispatch.stop.count",
+      # endpoint.stop also sees raises, unmatched paths and CSRF rejections,
+      # which never reach router_dispatch.stop.
+      counter("phoenix.endpoint.stop.count",
         tags: [:status_class],
         tag_values: &status_class/1
       ),
-      counter("phoenix.router_dispatch.exception.count", tags: [:route]),
+      counter("phoenix.router_dispatch.exception.count",
+        tags: [:route, :status_class],
+        tag_values: &exception_class/1
+      ),
       distribution("phoenix.endpoint.stop.duration", unit: {:native, :millisecond}),
       counter("phoenix.socket_connected.count",
         keep: &(&1[:user_socket] == Phoenix.LiveView.Socket)
@@ -91,4 +96,20 @@ defmodule Lookback.Metrics do
     do: Map.put(metadata, :status_class, "#{div(status, 100)}xx")
 
   def status_class(metadata), do: Map.put(metadata, :status_class, "unknown")
+
+  @doc """
+  `tag_values` for the exceptions counter: the status class the exception
+  maps to, so a missing record (404) is told apart from a real 500. A
+  controller raise arrives wrapped in `Plug.Conn.WrapperError`, which is
+  unwrapped first; a throw or exit is a 500.
+  """
+  def exception_class(%{kind: :error, reason: reason} = metadata) do
+    status = reason |> unwrap() |> Plug.Exception.status()
+    Map.put(metadata, :status_class, "#{div(status, 100)}xx")
+  end
+
+  def exception_class(metadata), do: Map.put(metadata, :status_class, "5xx")
+
+  defp unwrap(%Plug.Conn.WrapperError{reason: reason}), do: unwrap(reason)
+  defp unwrap(reason), do: reason
 end

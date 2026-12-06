@@ -22,6 +22,8 @@ defmodule Lookback.RecordingTest do
       route: "/users/:id",
       conn: conn
     })
+
+    :telemetry.execute([:phoenix, :endpoint, :stop], %{duration: duration}, %{conn: conn})
   end
 
   test "requests recorded through telemetry appear on the page once their minute closes" do
@@ -51,7 +53,7 @@ defmodule Lookback.RecordingTest do
     assert %{cols: %{p99: _}, sparse: true} =
              Enum.find(latency.series, &(&1.label == "/users/:id"))
 
-    assert_push_event view, "lookback:data", %{id: "phoenix-router_dispatch-stop-count"} = count
+    assert_push_event view, "lookback:data", %{id: "phoenix-endpoint-stop-count"} = count
     rates = Map.new(count.series, fn s -> {s.label, Enum.reject(s.cols.rate, &is_nil/1)} end)
     # Rates per second at 3 significant digits. Each series' first event only
     # registers it, so its first minute has a count of 0.
@@ -98,6 +100,34 @@ defmodule Lookback.RecordingTest do
     {:ok, view, _html} = live(build_conn(), "/dashboard/metrics?nav=phoenix")
     # LiveDashboard renders each seeded point as a span carrying its label.
     assert render(view) =~ ~s(data-x="/users/:id")
+  end
+
+  test "raised errors count by the status the client received" do
+    t0 = div(System.os_time(:second), 60) * 60 - 10 * 60
+    # One request per series registers it; those first events are dropped.
+    hit = fn kind -> fail(kind) end
+    Enum.each(~w(ok raise missing), hit)
+    Flusher.tick(Lookback, at: t0)
+
+    Enum.each(~w(ok ok raise missing missing sent throw), hit)
+    Flusher.tick(Lookback, at: t0 + 60)
+
+    [_, count, exceptions | _] = Lookback.Metrics.default()
+    counts = Map.new(Lookback.metrics_history(count), &{&1.label, &1.measurement})
+    # The throw gives the client a 500 but emits no endpoint.stop.
+    assert %{"2xx" => 2, "4xx" => 2, "5xx" => 2} = counts
+
+    by_tags = Lookback.metrics_history(exceptions) |> Enum.group_by(& &1.label, & &1.measurement)
+    assert by_tags["/fail/:kind 5xx"] |> Enum.sum() == 2
+    assert by_tags["/fail/:kind 4xx"] |> Enum.sum() == 2
+  end
+
+  defp fail(kind) do
+    try do
+      get(build_conn(), "/fail/#{kind}")
+    catch
+      _, _ -> :raised
+    end
   end
 
   test "metrics_history returns [] when Lookback is not running" do

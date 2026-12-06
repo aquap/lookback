@@ -23,6 +23,10 @@ defmodule TestApp.Router do
   end
 
   scope "/" do
+    get "/fail/:kind", TestApp.FailController, :show
+  end
+
+  scope "/" do
     pipe_through :browser
 
     # Install step 3
@@ -32,4 +36,18 @@ defmodule TestApp.Router do
       metrics_history: {Lookback, :metrics_history, []},
       additional_pages: [lookback: Lookback.Page]
   end
+end
+
+defmodule TestApp.NotFound do
+  defexception plug_status: 404, message: "no such record"
+end
+
+defmodule TestApp.FailController do
+  use Phoenix.Controller, formats: []
+
+  def show(_conn, %{"kind" => "raise"}), do: raise("boom")
+  def show(_conn, %{"kind" => "missing"}), do: raise(TestApp.NotFound)
+  def show(_conn, %{"kind" => "throw"}), do: throw(:boom)
+  def show(conn, %{"kind" => "sent"}), do: Plug.Conn.send_resp(conn, 500, "failed")
+  def show(conn, _params), do: Plug.Conn.send_resp(conn, 200, "ok")
 end
