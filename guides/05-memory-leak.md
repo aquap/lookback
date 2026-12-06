@@ -1,4 +1,4 @@
-# Memory creeping up
+# Checking whether memory is leaking
 
 Memory use looks higher than it used to. The question is whether it grows without bound, which is a leak, or just follows the load.
 
@@ -9,6 +9,8 @@ On the **vm** tab, `vm.memory.total` is the memory the BEAM has allocated. On th
 These charts are last values sampled every 10 seconds. Each stored row keeps the minimum and maximum of its samples, and a single-series chart draws last, min and max together, so long ranges still show the peaks and troughs of each hour.
 
 ## What it looks like
+
+![BEAM memory over 90 days: a sawtooth whose troughs rise after each restart](images/05-memory-sawtooth-90d.png)
 
 A leak in an app that restarts on each release looks like a sawtooth: memory drops at each restart marker, then climbs again, and each trough sits higher than the one before. The troughs are generally the better signal. Peaks also rise when traffic grows, but memory that will not come back down after quiet nights or restarts is probably being held by something.
 

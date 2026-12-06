@@ -27,7 +27,8 @@ defmodule Lookback.MixProject do
     [
       main: "readme",
       extras: ["README.md" | Path.wildcard("guides/*.md")],
-      groups_for_extras: [Guides: Path.wildcard("guides/*.md")]
+      groups_for_extras: [Guides: Path.wildcard("guides/*.md")],
+      assets: %{"guides/images" => "images"}
     ]
   end
 

@@ -1,4 +1,4 @@
-# Errors after a release
+# Checking for errors after a release
 
 A release went out and something may be failing. The questions are whether requests are failing, how many, and on which route.
 
@@ -16,6 +16,10 @@ Both show a **5xx share** column per route: raised and sent 5xx errors together,
 To count an incident, drag across the chart to zoom into it. Every total and share on the page then covers just the zoomed window.
 
 ## What it looks like
+
+![Errors chart with the share of 4xx and 5xx in its caption, and a 5xx rise between two release markers](images/03-errors-and-share.png)
+
+![Exceptions by route, with the 5xx share column and "new" in the vs week column](images/03-exceptions-by-route.png)
 
 Typically the 5xx line rises at a release marker and falls at the next one, the fix. In the exceptions table, the route at fault shows a 5xx share that was zero the week before; with compare on, its "vs week" column reads "new" rather than a percentage, since a rise from zero has no sensible ratio.
 

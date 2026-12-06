@@ -1,4 +1,4 @@
-# Reading history from code, a remote shell or an AI agent
+# Reading history from iex, a remote shell or an AI agent
 
 Everything on the page is also available as plain data from `Lookback.query/2`, with the same tier, ranking and comparison, so the numbers match what the page shows.
 

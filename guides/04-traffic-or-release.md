@@ -1,4 +1,4 @@
-# Traffic or release?
+# How to tell more traffic versus a bad release
 
 Latency rose, and there was a release around the same time. Before rolling it back, check whether the release did it or whether the app simply got busier.
 
@@ -12,13 +12,15 @@ On the **phoenix** tab, set the range to **7d** and compare to **week**. Read th
 
 ## What it looks like
 
+![Requests and route latency over 7 days compared with the week before; every route rises with traffic after a release a day earlier](images/04-traffic-vs-week.png)
+
 **Traffic.** Total requests rise against last week, and latency tends to rise with them across most routes at once, following the daily peaks. Ranked by change, the routes will probably show similar "vs week" figures; no single route stands out.
 
 **Release.** Traffic matches last week, and one route, or a few, rises at the release marker and stays up through quiet hours as well as busy ones.
 
 The trap is a release that happens to land just before a busy period. In one test a release went out a day before weekday traffic grew, and every latency spike sat to the right of its marker. Comparing with the previous week resolved it: every route had risen by a similar amount, and so had the request total.
 
-If it turns out to be traffic, [Headroom at peak](06-headroom-at-peak.md) shows how close the app came to its limits.
+If it turns out to be traffic, [Checking headroom at the busiest hour](06-headroom.md) shows how close the app came to its limits.
 
 ## What Lookback cannot tell you
 

@@ -1,4 +1,4 @@
-# A year of growth
+# Reviewing a year of growth
 
 How has load grown over the year, and is the machine keeping up? Lookback keeps hourly rows for 400 days, which is enough to compare this month with the same month last year.
 
@@ -13,6 +13,8 @@ Set the range to **13mo**. Useful charts:
 With compare set to **year**, each chart also draws the same window 364 days earlier. 364 rather than 365, so that weekdays line up.
 
 ## What it looks like
+
+![Requests over 13 months compared with the year before, with only the first and last release labelled](images/07-requests-13-months.png)
 
 At 13 months each point covers about 20 hours, drawn as a band from its lowest to its highest hour, so daily cycles become a band and the weekly peaks form its upper edge. Plan from that upper edge, since the mean tends to hide the busy hours that cause trouble.
 

@@ -1,6 +1,6 @@
-# Slower after a release: code or database?
+# Finding out whether a slowdown is in the code or the database
 
-A route got slower after a release or a migration (see [A route got slower](01-a-route-got-slower.md) for finding it). The usual causes are, in most cases, more queries per request, slower queries, or requests waiting for a database connection. Four charts tell them apart.
+A page is slower after a release or a migration (see [Investigating reports that the app seems slow](01-investigating-a-slow-app.md) for finding which route). The usual causes are, in most cases, more queries per request, slower queries, or requests waiting for a database connection. Four charts tell them apart.
 
 ## Where to look
 
@@ -17,6 +17,10 @@ On the tab named after your app (for example **my_app**), for each repo:
 Keep compare on **week** and the range around the release.
 
 ## Reading the charts
+
+![Queries per request by route over 7 days; /feed rises from 4 to 40 after a release](images/02-queries-per-request.png)
+
+![Query time by table over 7 days; one table rises at a migration marker](images/02-query-time-by-table.png)
 
 | Cause | Queries per request | DB time per request | Query time by table | Queue time |
 |---|---|---|---|---|

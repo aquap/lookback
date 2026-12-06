@@ -1,4 +1,4 @@
-# Headroom at peak
+# Checking headroom at the busiest hour
 
 How close does the app get to its limits at its busiest hour? This guide reads the charts that answer that for a single VM.
 
@@ -19,6 +19,8 @@ On the **vm** tab:
 
 ## Reading the pool charts
 
+![Busy connections and waiting callers over 7 days, with the pool size in the release tooltip](images/06-pool-busy-and-queue.png)
+
 The pool size is in the release marker's tooltip, for example "MyApp.Repo pool 10", taken from the repo's config at boot. Busy connections close to that number at peak means the pool is nearly full. A queue above zero means it was full: callers were waiting, and `my_app.repo.query.queue_time` will have risen at the same moment.
 
 Whichever resource gets closest to its limit at the weekly peak is the one to plan for first. On many small Phoenix apps that turns out to be the pool rather than the CPU, which is cheap to fix by raising `pool_size`, provided the database can take the extra connections.
@@ -27,7 +29,7 @@ Whichever resource gets closest to its limit at the weekly peak is the one to pl
 
 - Spikes shorter than the 10-second sample. A pool that fills for two seconds may show no queue, though `queue_time` per query still records the wait.
 - Busy connections read high while connections reconnect during a database outage; the outage itself shows in errors and query times.
-- When a limit will be reached. Lookback does not forecast; [A year of growth](07-a-year-of-growth.md) shows the trend to judge by eye.
+- When a limit will be reached. Lookback does not forecast; [Reviewing a year of growth](07-a-year-of-growth.md) shows the trend to judge by eye.
 
 ## From code
 

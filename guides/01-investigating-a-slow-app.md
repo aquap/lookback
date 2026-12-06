@@ -1,4 +1,4 @@
-# A route got slower
+# Investigating reports that the app seems slow
 
 Someone says the app feels slow, or that one page does. Lookback can usually tell you which route, since when, and whether a release lines up with it.
 
@@ -12,6 +12,8 @@ The chart draws each route's p99 by default. The radio buttons in each table row
 
 ## What it looks like
 
+![Route latency over 24 hours compared with the week before; /feed ranked first at +200%](images/01-route-latency-vs-week.png)
+
 The slower route's line sits well above its faded week-ago line, while the "all" line barely moves. That second part catches people out. In a test with a route carrying a fifth of the traffic, its p99 tripled and the "all" p99 moved by about 1%, because the overall figure is dominated by routes that were always slow. Looking only at the endpoint chart, or at "all", is how a regression on a busy route goes unnoticed for a week.
 
 A release marker at the point where the line rises is the likely suspect, though not always the culprit. Hover over it for the release identifier and the time; clicking it centres the chart on the release.
@@ -20,7 +22,7 @@ Without compare, the table ranks routes by total time spent in them over the win
 
 ## What Lookback cannot tell you
 
-It cannot tell you which users were affected, since it has no notion of users. It also cannot tell you why the route is slower. For that, go to [Slower after a release: code or database?](02-code-or-database.md).
+It cannot tell you which users were affected, since it has no notion of users. It also cannot tell you why the route is slower. For that, go to [Finding out whether a slowdown is in the code or the database](02-code-or-database.md).
 
 ## From code
 
