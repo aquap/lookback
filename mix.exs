@@ -1,10 +1,14 @@
 defmodule Lookback.MixProject do
   use Mix.Project
 
+  @version "0.9.0"
+  @source_url "https://github.com/aquap/lookback"
+
   def project do
     [
       app: :lookback,
-      version: "0.1.0",
+      version: @version,
+      source_url: @source_url,
       elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
@@ -18,7 +22,7 @@ defmodule Lookback.MixProject do
   defp package do
     [
       licenses: ["MIT"],
-      links: %{"GitHub" => "https://github.com/aquap/lookback"},
+      links: %{"GitHub" => @source_url},
       files: ~w(lib guides mix.exs README.md LICENSE)
     ]
   end
@@ -26,6 +30,7 @@ defmodule Lookback.MixProject do
   defp docs do
     [
       main: "readme",
+      source_ref: "v#{@version}",
       extras: ["README.md" | Path.wildcard("guides/*.md")],
       groups_for_extras: [Guides: Path.wildcard("guides/*.md")],
       assets: %{"guides/images" => "images"}

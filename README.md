@@ -7,7 +7,7 @@ Lookback keeps 13 months of Phoenix LiveDashboard metrics on local disk and adds
 1. Add the dependency to `mix.exs`:
 
    ```elixir
-   {:lookback, "~> 0.1"}
+   {:lookback, "~> 0.9"}
    ```
 
 2. Add `Lookback` to the children of the Telemetry supervisor that Phoenix generates (`MyAppWeb.Telemetry`), beside the poller:
