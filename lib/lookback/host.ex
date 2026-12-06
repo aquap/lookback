@@ -7,9 +7,10 @@ defmodule Lookback.Host do
   # :os_mon is the host's dependency, not Lookback's.
   @compile {:no_warn_undefined, [:cpu_sup, :memsup, :disksup]}
 
-  def poller(name) do
+  # The 10-second poller, shared with connection pool sampling.
+  def poller(name, measurements) do
     {:telemetry_poller,
-     measurements: [{__MODULE__, :measure, []}], period: 10_000, name: Module.concat(name, Poller)}
+     measurements: measurements, period: 10_000, name: Module.concat(name, Poller)}
   end
 
   def metrics do

@@ -49,14 +49,25 @@ defmodule Lookback do
         os_mon? = List.keymember?(Application.started_applications(), :os_mon, 0)
         host? = Keyword.get(opts, :host_metrics, true)
 
+        metrics = Keyword.get_lazy(opts, :metrics, fn -> Lookback.Metrics.default(otp_app) end)
+        pools = Lookback.Pool.repos(metrics)
+
         opts =
           Keyword.merge(opts,
             otp_app: otp_app,
+            metrics: metrics,
+            pools: pools,
             host_metrics: host? and os_mon?,
             no_os_mon: host? and not os_mon?
           )
 
-        poller = if opts[:host_metrics], do: [Lookback.Host.poller(opts[:name])], else: []
+        measurements =
+          if(opts[:host_metrics], do: [{Lookback.Host, :measure, []}], else: []) ++
+            if pools != [], do: [{Lookback.Pool, :measure, [pools]}], else: []
+
+        poller =
+          if measurements != [], do: [Lookback.Host.poller(opts[:name], measurements)], else: []
+
         Supervisor.init([{Lookback.Flusher, opts} | poller], strategy: :one_for_one)
     end
   end

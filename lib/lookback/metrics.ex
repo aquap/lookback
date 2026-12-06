@@ -81,6 +81,17 @@ defmodule Lookback.Metrics do
     end
   end
 
+  @doc """
+  Connection pool usage per repo, sampled every 10 seconds: connections
+  checked out (pool size minus ready) and callers waiting for one. The row's
+  max keeps the highest sample of each minute.
+  """
+  def pool(repos) do
+    for m <- ~w(busy queue) do
+      last_value("lookback.repo.pool.#{m}", tags: [:repo], reporter_options: [pool_repos: repos])
+    end
+  end
+
   defp prefix(repo) do
     repo.config()
     |> Keyword.get_lazy(:telemetry_prefix, fn ->
@@ -106,7 +117,7 @@ defmodule Lookback.Metrics do
   end
 
   @doc """
-  `phoenix/0`, `requests/1` and `repo/1` for each repo in the app's `:ecto_repos`, and `vm/0`.
+  `phoenix/0`, `requests/1`, `repo/1` for each repo and `pool/1` for all repos in the app's `:ecto_repos`, and `vm/0`.
   The app is the running Lookback's `:otp_app`, or else the caller's application.
   """
   def default, do: default(otp_app())
@@ -115,7 +126,8 @@ defmodule Lookback.Metrics do
   def default(otp_app) do
     repos = if otp_app, do: Application.get_env(otp_app, :ecto_repos, []), else: []
     requests = if repos == [], do: [], else: requests(repos)
-    phoenix() ++ requests ++ Enum.flat_map(repos, &repo/1) ++ vm()
+    pool = if repos == [], do: [], else: pool(repos)
+    phoenix() ++ requests ++ Enum.flat_map(repos, &repo/1) ++ pool ++ vm()
   end
 
   @doc "The list the running Lookback records, so LiveDashboard and Lookback share it."

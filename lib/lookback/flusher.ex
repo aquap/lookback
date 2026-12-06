@@ -127,11 +127,17 @@ defmodule Lookback.Flusher do
       tiers: tiers,
       quiet: quiet(tiers),
       release: release(opts[:release]),
+      pools: Keyword.get(opts, :pools, []),
       max_series: Keyword.get(opts, :max_series, 300),
       max_series_per_metric: Keyword.get(opts, :max_series_per_metric, 50),
       repos: if(Keyword.get(opts, :migrations, true), do: Migrations.repos(otp_app), else: [])
     }
   end
+
+  defp pools([]), do: %{}
+
+  defp pools(pools),
+    do: %{pool_sizes: Map.new(pools, fn {repo, size} -> {inspect(repo), size} end)}
 
   # The host's release identifier, such as a commit SHA, as a short string.
   defp release(nil), do: nil
@@ -260,7 +266,8 @@ defmodule Lookback.Flusher do
         Events.fingerprint(app),
         vsn,
         state.config.release,
-        System.os_time(:second)
+        System.os_time(:second),
+        pools(state.config.pools)
       )
     )
 

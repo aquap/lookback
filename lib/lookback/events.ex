@@ -104,8 +104,8 @@ defmodule Lookback.Events do
   when the fingerprint or the host's `:release` value differs from the
   previous boot's, else a restart.
   """
-  def boot_events(log, fingerprint, vsn, release, now) do
-    boot = {now, :boot, %{fingerprint: fingerprint, release: release}}
+  def boot_events(log, fingerprint, vsn, release, now, extra \\ %{}) do
+    boot = {now, :boot, Map.merge(extra, %{fingerprint: fingerprint, release: release})}
 
     case log |> Enum.filter(&match?({_, :boot, _}, &1)) |> List.last() do
       nil ->
@@ -114,7 +114,11 @@ defmodule Lookback.Events do
       {_, :boot, previous} ->
         if previous[:fingerprint] == fingerprint and previous[:release] == release,
           do: [boot, {now, :restart, %{}}],
-          else: [boot, {now, :deploy, %{fingerprint: fingerprint, vsn: vsn, release: release}}]
+          else: [
+            boot,
+            {now, :deploy,
+             Map.merge(extra, %{fingerprint: fingerprint, vsn: vsn, release: release})}
+          ]
     end
   end
 end

@@ -478,10 +478,18 @@ defmodule Lookback.Page do
   defp marker_label(:migration, data), do: "migration #{data[:version]}"
   defp marker_label(:mark, data), do: data[:label]
 
-  defp marker_detail(:deploy, %{release: r}) when is_binary(r), do: r
+  # The full release value (or the fingerprint's start) and the pool sizes.
+  defp marker_detail(:deploy, data) do
+    id =
+      case data do
+        %{release: r} when is_binary(r) -> r
+        %{fingerprint: f} when is_binary(f) -> "fingerprint #{String.slice(f, 0, 12)}"
+        _ -> nil
+      end
 
-  defp marker_detail(:deploy, data),
-    do: data[:fingerprint] && "fingerprint #{String.slice(data[:fingerprint], 0, 12)}"
+    pools = for {repo, size} <- Map.get(data, :pool_sizes, %{}), do: "#{repo} pool #{size}"
+    Enum.join(Enum.reject([id | pools], &is_nil/1), " · ")
+  end
 
   defp marker_detail(_kind, _data), do: nil
 

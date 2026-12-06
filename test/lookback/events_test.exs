@@ -17,7 +17,8 @@ defmodule Lookback.EventsTest do
          path: dir,
          ticker: false,
          metrics: []
-       ] ++ opts}
+       ]
+       |> Keyword.merge(opts)}
     )
 
     :sys.get_state(Flusher.name(Lookback))
@@ -80,6 +81,19 @@ defmodule Lookback.EventsTest do
     assert [:boot, :boot, :restart, :boot, :deploy] == kinds()
 
     assert [{_, :deploy, %{release: "a1b2c3d4e5", vsn: "0.1.0"}}] =
+             Enum.filter(
+               Lookback.events(0, System.os_time(:second) + 1),
+               &(elem(&1, 1) == :deploy)
+             )
+  end
+
+  test "pool sizes of recorded repos are kept in the boot and release events", %{tmp_dir: dir} do
+    metrics = Lookback.Metrics.pool([Lookback.PoolTest.SizedRepo])
+    start(dir, release: "a", metrics: metrics)
+    stop_supervised!(Lookback)
+    start(dir, release: "b", metrics: metrics)
+
+    assert [{_, :deploy, %{pool_sizes: %{"Lookback.PoolTest.SizedRepo" => 4}}}] =
              Enum.filter(
                Lookback.events(0, System.os_time(:second) + 1),
                &(elem(&1, 1) == :deploy)
