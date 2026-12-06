@@ -67,7 +67,7 @@ defmodule Lookback.QueryTest do
     seed(now)
 
     assert {:ok, r} =
-             Lookback.query(@metric, from: now - 7 * @day, to: now, compare: :week, points: 7)
+             Lookback.query(@metric, from: now - 7 * @day, to: now + 5, compare: :week, points: 7)
 
     assert %{kind: :distribution, tier: 600, compare: :week, rank: "by change vs week"} = r
     assert [%{label: "/posts/:id"} = posts, %{label: "/"} = root] = r.series
@@ -94,7 +94,7 @@ defmodule Lookback.QueryTest do
     start(dir)
     now = System.os_time(:second)
     seed(now)
-    opts = [from: now - 7 * @day, to: now, compare: :week, tags: %{route: "/posts/:id"}]
+    opts = [from: now - 7 * @day, to: now + 5, compare: :week, tags: %{route: "/posts/:id"}]
     {:ok, live} = Lookback.query(@metric, opts)
     stop_supervised!(Lookback)
 
