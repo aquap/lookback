@@ -142,13 +142,17 @@ defmodule Lookback.RecordingTest do
                       "lookback:data",
                       %{id: "phoenix-router_dispatch-exception-count"} = exc
 
-    assert [2 / 8, 2 / 8] == Enum.map(exc.series, & &1.share)
+    # The route's 5xx share: 2 raised 5xx plus 1 sent 500, over 8 requests,
+    # on the 5xx row only; the sent 5xx chart shows the same share.
+    assert exc.share_label == "5xx share"
+    shares = Map.new(exc.series, &{&1.label, &1.share})
+    assert %{"/fail/:kind 5xx" => 0.375, "/fail/:kind 4xx" => nil} = shares
 
     assert_push_event view,
                       "lookback:data",
                       %{id: "phoenix-router_dispatch-sent_5xx-count"} = sent
 
-    assert [%{label: "/fail/:kind", count: 1, share: 0.125}] = sent.series
+    assert [%{label: "/fail/:kind", count: 1, share: 0.375}] = sent.series
   end
 
   test "queries and database time per request, including queries in tasks, by route", %{

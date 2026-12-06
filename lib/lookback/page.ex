@@ -193,18 +193,23 @@ defmodule Lookback.Page do
       end
 
     # Window counts per route of another metric, taken from its chart when it
-    # is on this page.
-    counts = fn name ->
+    # is on this page; optionally only the series of one status class.
+    built_or_read = fn name ->
       case built[name] do
         nil ->
           case Map.get(headers, Enum.map(name, &Atom.to_string/1), []) do
-            [] -> %{}
-            hs -> by_route(Chart.payload(socket.assigns.config, hs, from, to, now))
+            [] -> %{series: []}
+            hs -> Chart.payload(socket.assigns.config, hs, from, to, now)
           end
 
         payload ->
-          by_route(payload)
+          payload
       end
+    end
+
+    counts = fn
+      {name, class} -> by_route(built_or_read.(name), class)
+      name -> by_route(built_or_read.(name), nil)
     end
 
     Enum.reduce(metrics, socket, fn metric, socket ->
@@ -240,9 +245,10 @@ defmodule Lookback.Page do
   defp status?(metric),
     do: Lookback.Series.kind(metric) == :counter and metric.tags == [:status_class]
 
-  defp by_route(payload) do
+  defp by_route(payload, class) do
     Enum.reduce(payload.series, %{}, fn
-      %{tags: %{"route" => route}, count: c}, acc when is_integer(c) ->
+      %{tags: %{"route" => route} = tags, count: c}, acc
+      when is_integer(c) and (class == nil or :erlang.map_get("status_class", tags) == class) ->
         Map.update(acc, route, c, &(&1 + c))
 
       _, acc ->
@@ -253,33 +259,58 @@ defmodule Lookback.Page do
   # Window shares. A status class's share of every request; a route counter's
   # share of that route's requests, which are its completed requests (the
   # latency distribution's count) plus its exceptions, since a request that
-  # raises emits no router_dispatch.stop.
+  # raises emits no router_dispatch.stop. The exceptions and sent 5xx charts
+  # both show a route's 5xx share: raised 5xx exceptions plus sent 5xx
+  # responses over its requests.
   defp share(payload, metric, counts) do
     cond do
       status?(metric) ->
         total = Enum.sum(for s <- payload.series, s.label != "all", do: s.count || 0)
-        payload |> Map.put(:total, total) |> put_shares(fn s -> s.label != "all" && total end)
+
+        payload
+        |> Map.put(:total, total)
+        |> put_shares(fn s -> s.label != "all" && {s.count, total} end)
 
       Lookback.Series.kind(metric) == :counter and :route in metric.tags and
           Enum.take(metric.event_name, 2) == [:phoenix, :router_dispatch] ->
         requests = counts.([:phoenix, :router_dispatch, :stop, :duration])
         exceptions = counts.([:phoenix, :router_dispatch, :exception, :count])
         route = & &1.tags["route"]
+        den = &(Map.get(requests, &1, 0) + Map.get(exceptions, &1, 0))
 
-        put_shares(payload, fn s ->
-          route.(s) && Map.get(requests, route.(s), 0) + Map.get(exceptions, route.(s), 0)
-        end)
+        case metric.name do
+          [:phoenix, :router_dispatch, name, :count] when name in [:exception, :sent_5xx] ->
+            raised = counts.({[:phoenix, :router_dispatch, :exception, :count], "5xx"})
+            sent = counts.([:phoenix, :router_dispatch, :sent_5xx, :count])
+
+            payload
+            |> Map.put(:share_label, "5xx share")
+            |> put_shares(fn s ->
+              r = route.(s)
+
+              r && s.tags["status_class"] in [nil, "5xx"] &&
+                {Map.get(raised, r, 0) + Map.get(sent, r, 0), den.(r)}
+            end)
+
+          _ ->
+            put_shares(payload, fn s -> route.(s) && {s.count, den.(route.(s))} end)
+        end
 
       true ->
         payload
     end
   end
 
-  defp put_shares(payload, denominator) do
+  defp put_shares(payload, fraction) do
     update_in(payload.series, fn series ->
       for s <- series do
-        d = denominator.(s)
-        Map.put(s, :share, if(is_integer(d) and d > 0 and is_integer(s.count), do: s.count / d))
+        share =
+          case fraction.(s) do
+            {n, d} when is_integer(n) and is_integer(d) and d > 0 -> n / d
+            _ -> nil
+          end
+
+        Map.put(s, :share, share)
       end
     end)
   end
