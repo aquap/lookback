@@ -13,7 +13,7 @@ defmodule Lookback.PerfTest do
   @moduletag timeout: 300_000
 
   # Baselines in the unit of each test, measured on the reference runner.
-  @baselines %{}
+  @baselines %{register_1000_ms: 1_250}
 
   defp budget(key, target) do
     case @baselines[key] do
@@ -112,6 +112,23 @@ defmodule Lookback.PerfTest do
 
       report({:tick_ms, unquote(n)}, ms, budget({:tick_ms, unquote(n)}, 200))
     end
+  end
+
+  # A burst of new tag values: each route needs a header and a file for each
+  # of two metrics. Events of a key are dropped until it is registered.
+  test "registration of 1,000 new routes", %{tmp_dir: dir} do
+    start(dir, [
+      distribution("perf.route.duration", tags: [:route]),
+      counter("perf.route.count", tags: [:route])
+    ])
+
+    t0 = System.monotonic_time(:millisecond)
+    for r <- 1..1_000, do: :telemetry.execute([:perf, :route], %{duration: 1}, %{route: "/r#{r}"})
+    :sys.get_state(Flusher.name(Lookback), 60_000)
+    ms = System.monotonic_time(:millisecond) - t0
+
+    assert length(Lookback.headers()) == 2_001
+    report(:register_1000_ms, ms, budget(:register_1000_ms, 2_000))
   end
 
   # Counts pwrite calls made by the Flusher. /proc/self/io syscw also counts

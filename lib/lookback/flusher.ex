@@ -66,6 +66,10 @@ defmodule Lookback.Flusher do
       # Definition hashes of the current metrics: a stored series of the same
       # name with any other hash was written under an old definition.
       hashes: MapSet.new(config.metrics, &Series.definition_hash/1),
+      # Names stored under an old definition, and the active series the caps
+      # count (overall and per definition hash), recounted each minute.
+      stale: MapSet.new(),
+      counts: %{total: 0},
       aged_on: nil,
       series_table: series,
       last: last,
@@ -303,7 +307,7 @@ defmodule Lookback.Flusher do
         {header.id, mtime(Store.File.path(dir, header.id))}
       end
 
-    open(%{state | seen: seen}, log)
+    open(recount(%{state | seen: seen}), log)
   end
 
   defp mtime(path) do
@@ -580,6 +584,7 @@ defmodule Lookback.Flusher do
   # Known domains: tag keys whose values form a finite set known at boot.
   # Series tagged only by them are exempt from the per-metric cap.
   @known [:route, :method, :status_class]
+  @known_names Enum.map(@known, &to_string/1)
 
   # Resolves the series of every metric in group `gid` for one tag tuple and
   # stores their arrays under one key for the handler.
@@ -632,30 +637,52 @@ defmodule Lookback.Flusher do
       Map.get(state.seen, Series.id(spec.metric, tags), 0) >= quiet_since(state) ->
         create(state, key, spec, tags, scale)
 
-      length(active(state)) >= state.config.max_series ->
+      state.counts.total >= state.config.max_series ->
         overflow(state, spec, tags, scale, :global_cap)
 
-      Map.keys(tags) -- @known != [] and
-          metric_count(state, spec) >= (spec.cap || state.config.max_series_per_metric) ->
+      capped?(tags) and
+          Map.get(state.counts, Series.definition_hash(spec.metric), 0) >=
+            (spec.cap || state.config.max_series_per_metric) ->
         overflow(state, spec, tags, scale, :series_cap)
 
       true ->
-        create(state, key, spec, tags, scale)
+        with {{_, :ok}, state} = result <- create(state, key, spec, tags, scale) do
+          counts = Map.update!(state.counts, :total, &(&1 + 1))
+
+          counts =
+            if capped?(tags),
+              do: Map.update(counts, Series.definition_hash(spec.metric), 1, &(&1 + 1)),
+              else: counts
+
+          put_elem(result, 1, %{state | counts: counts})
+        end
     end
   end
 
-  # The series the caps count: those under a current definition, other than
-  # "other", that have had an event within the quiet period. Last seen
+  # Counts the series the caps count: those under a current definition, other
+  # than "other", that have had an event within the quiet period. Last seen
   # survives restarts in file mtimes, so the caps hold across them.
-  defp active(state) do
+  defp recount(state) do
     since = quiet_since(state)
 
-    for h <- Lookback.headers(state.config.name),
-        h.definition_hash in state.hashes,
-        not other?(h.tags),
-        Map.get(state.seen, h.id, 0) >= since,
-        do: h
+    {current, old} =
+      Enum.split_with(Lookback.headers(state.config.name), &(&1.definition_hash in state.hashes))
+
+    counts =
+      for h <- current,
+          not other?(h.tags),
+          Map.get(state.seen, h.id, 0) >= since,
+          reduce: %{total: 0} do
+        acc ->
+          acc = Map.update!(acc, :total, &(&1 + 1))
+          if capped?(h.tags), do: Map.update(acc, h.definition_hash, 1, &(&1 + 1)), else: acc
+      end
+
+    %{state | counts: counts, stale: MapSet.new(old, & &1.name)}
   end
+
+  # Series with a tag outside the known domains count against the per-metric cap.
+  defp capped?(tags), do: Enum.any?(tags, fn {k, _} -> to_string(k) not in @known_names end)
 
   defp quiet_since(state), do: state.open - state.config.quiet
 
@@ -663,12 +690,6 @@ defmodule Lookback.Flusher do
 
   defp tag_tuple(spec, tags),
     do: spec.metric.tags |> Enum.take(map_size(tags)) |> Enum.map(&tags[&1]) |> List.to_tuple()
-
-  defp metric_count(state, spec) do
-    hash = Series.definition_hash(spec.metric)
-    known = Enum.map(@known, &to_string/1)
-    Enum.count(active(state), &(&1.definition_hash == hash and Map.keys(&1.tags) -- known != []))
-  end
 
   # Folds the metric's new keys into its "other" series.
   defp overflow(state, spec, tags, scale, code) do
@@ -715,11 +736,8 @@ defmodule Lookback.Flusher do
 
         case store(state.config, :create, [header]) do
           :ok ->
-            if Enum.any?(
-                 Lookback.headers(state.config.name),
-                 &(&1.name == header.name and &1.definition_hash not in state.hashes)
-               ),
-               do: warn(state, :definition_changed, %{metric: Enum.join(header.name, ".")})
+            if header.name in state.stale,
+              do: warn(state, :definition_changed, %{metric: Enum.join(header.name, ".")})
 
             :ets.insert(state.meta, {{:series, id}, header})
             {:ok, header}
@@ -758,6 +776,7 @@ defmodule Lookback.Flusher do
     %{state | series: Map.new(series), seen: seen, pending: nil, disabled: []}
     |> check_migrations(minute)
     |> daily(minute)
+    |> recount()
   end
 
   # Hourly, and as soon as a repo is running, read schema_migrations in a task
