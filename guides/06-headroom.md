@@ -1,4 +1,4 @@
-# Checking headroom at the busiest hour
+# Checking performance headroom
 
 We're checking how close the app gets to its limits at its busiest hour, and which limit it reaches first.
 

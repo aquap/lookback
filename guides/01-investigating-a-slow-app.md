@@ -1,4 +1,4 @@
-# Investigating reports that the app seems slow
+# Investigating performance reports
 
 Someone's saying the app feels slow, or that one page does. We're looking for which route it is, when it started, and whether a release lines up with it.
 
@@ -17,7 +17,7 @@ The chart draws each route's p99 by default. The radio buttons in each table row
 1. The release where `/feed` steps up. Hover for the release identifier and time.
 2. `/feed` after the release: its p99 has roughly tripled and stays up through every daily cycle.
 3. The faint line is `/feed` a week earlier, still at the old level.
-4. `/feed` ranks first, at +88% against the week before. The figure is less than a tripling because the window also holds the days before the release.
+4. `/feed` ranks first. Its "vs week" figure, +88%, compares the average of its p99 line over these 7 days with the same average for the 7 days before; the count beside it is the number of requests. The figure is less than a tripling because the window also holds the days before the release.
 5. "all" has moved by 0.4%: the overall p99 hides the regression completely.
 
 The slower route's line sits well above its faded week-ago line, while the "all" line barely moves. That second part catches people out. In a test with a route carrying a fifth of the traffic, its p99 tripled and the "all" p99 moved by about 1%, because the overall figure is dominated by routes that were always slow. Looking only at the endpoint chart, or at "all", is how a regression on a busy route goes unnoticed for a week.
@@ -28,7 +28,7 @@ Without compare, the table ranks routes by total time spent in them over the win
 
 ## What Lookback cannot tell you
 
-It cannot tell you which users were affected, since it has no notion of users. It also cannot tell you why the route is slower. For that, go to [Finding out whether a slowdown is in the code or the database](02-code-or-database.md).
+It cannot tell you which users were affected, since it has no notion of users. It also cannot tell you why the route is slower. For that, go to [Code or database regression?](02-code-or-database.md).
 
 ## From code
 

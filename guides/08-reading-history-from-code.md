@@ -1,4 +1,4 @@
-# Reading history from iex, a remote shell or an AI agent
+# Reading history from tools
 
 We want the page's answers without the page: in iex, through a remote shell, or from an AI agent. `Lookback.query/2` returns them as plain data, with the same tier, ranking and comparison, so the numbers match.
 

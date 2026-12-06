@@ -1,4 +1,4 @@
-# How to tell more traffic versus a bad release
+# More traffic or broken app?
 
 Latency's rising, and there was a release around the same time. Before rolling it back, we want to know whether the release did it or the app's just busier.
 
@@ -25,7 +25,7 @@ On the **phoenix** tab, set the range to **7d** and compare to **week**. Read th
 
 The trap is a release that happens to land just before a busy period. In one test a release went out a day before weekday traffic grew, and every latency spike sat to the right of its marker. Comparing with the previous week resolved it: every route had risen by a similar amount, and so had the request total.
 
-If it turns out to be traffic, [Checking headroom at the busiest hour](06-headroom.md) shows how close the app came to its limits.
+If it turns out to be traffic, [Checking performance headroom](06-headroom.md) shows how close the app came to its limits.
 
 ## What Lookback cannot tell you
 

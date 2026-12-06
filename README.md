@@ -60,14 +60,14 @@ Each chart uses the finest stored resolution that covers the window and sends ab
 
 The guides walk through common questions with the charts that answer them:
 
-- [Investigating reports that the app seems slow](guides/01-investigating-a-slow-app.md)
-- [Finding out whether a slowdown is in the code or the database](guides/02-code-or-database.md)
-- [Checking for errors after a release](guides/03-errors-after-a-release.md)
-- [How to tell more traffic versus a bad release](guides/04-traffic-or-release.md)
-- [Checking whether memory is leaking](guides/05-memory-leak.md)
-- [Checking headroom at the busiest hour](guides/06-headroom.md)
+- [Investigating performance reports](guides/01-investigating-a-slow-app.md)
+- [Code or database regression?](guides/02-code-or-database.md)
+- [Error rate comparison](guides/03-errors-after-a-release.md)
+- [More traffic or broken app?](guides/04-traffic-or-release.md)
+- [Investigating memory usage](guides/05-memory-leak.md)
+- [Checking performance headroom](guides/06-headroom.md)
 - [Reviewing a year of growth](guides/07-a-year-of-growth.md)
-- [Reading history from iex, a remote shell or an AI agent](guides/08-reading-history-from-code.md)
+- [Reading history from tools](guides/08-reading-history-from-code.md)
 
 ## Reading history from code
 

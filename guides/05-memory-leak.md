@@ -1,4 +1,4 @@
-# Checking whether memory is leaking
+# Investigating memory usage
 
 Memory use looks higher than it used to. We're interested in knowing if it's just following load, or whether we've got a leak.
 

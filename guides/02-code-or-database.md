@@ -1,6 +1,6 @@
-# Finding out whether a slowdown is in the code or the database
+# Code or database regression?
 
-A page is slower after a release or a migration (see [Investigating reports that the app seems slow](01-investigating-a-slow-app.md) for finding which route). We're working out whether it's running more queries, running slower queries, or waiting for a database connection. Four charts tell them apart.
+A page is slower after a release or a migration (see [Investigating performance reports](01-investigating-a-slow-app.md) for finding which route). We're working out whether it's running more queries, running slower queries, or waiting for a database connection. Four charts tell them apart.
 
 ## Where to look
 
