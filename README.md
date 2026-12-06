@@ -118,7 +118,7 @@ Under `mix test`, Lookback keeps rows in memory and writes nothing to disk. A re
 
 ## Upgrades
 
-Each series file records its format version and row layout. After an upgrade that changes either, Lookback renames the older file to `<id>.v<version>.lkb` at boot, records into a new file from the first minute, and copies the old rows across in the background: newest first, about one series a second, and slower while the VM is busy. Until a series is copied the page shows its recent data, with a note that older history is being copied. Files written by a newer version, after a downgrade, are set aside with a warning.
+Each series file records its format version and row layout. After an upgrade that changes either, Lookback renames the older file to `<id>.v<version>.lkb` at boot, records into a new file from the first minute, and copies the old rows across in the background: newest first, about one series a second, slower if the system is busy. Until a series is copied the page shows its recent data, with a note that older history is being copied. Files written by a newer version, after a downgrade, are set aside with a warning.
 
 ## Options
 
