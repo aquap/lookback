@@ -47,7 +47,9 @@ defmodule Lookback.MixProject do
 
   defp deps do
     [
-      {:phoenix_live_dashboard, "~> 0.9.1"},
+      {:phoenix_live_dashboard, "~> 0.8.3 or ~> 0.9.0"},
+      # Colocated hooks, which the page uses to load its chart, arrived in 1.1.
+      {:phoenix_live_view, "~> 1.1"},
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.0"},
       {:ecto_sql, "~> 3.10", optional: true},
