@@ -1,6 +1,6 @@
 # Checking whether memory is leaking
 
-Memory use looks higher than it used to. The question is whether it grows without bound, which is a leak, or just follows the load.
+Memory use looks higher than it used to. We're interested in knowing if it's just following load, or whether we've got a leak.
 
 ## Where to look
 
