@@ -247,7 +247,9 @@ defmodule Lookback do
                      label: "release 0.1.0 3f9e2c1", data: %{...}}, ...]}}
 
   Per series, `count` and `sum` are exact totals for the window; counters
-  give `total` instead. Per measure, `mean` is the mean of the values the
+  give `total` instead. `coverage` is the share of the window that was
+  recorded, from 0 to 1: time before the series existed or while the app
+  was down counts against it. Per measure, `mean` is the mean of the values the
   page draws (the basis of its "vs" column), `peak` the largest and
   `latest` the last. `change` is the relative change of the kind's default
   measure (p99 for distributions, the total for counters) against the

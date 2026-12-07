@@ -148,4 +148,18 @@ defmodule Lookback.QueryTest do
       {path, {stat.size, stat.mtime, File.regular?(path) && :erlang.md5(File.read!(path))}}
     end
   end
+
+  test "coverage counts time with no rows as uncovered, so a gap shows", %{tmp_dir: dir} do
+    start(dir)
+    now = div(System.os_time(:second), 600) * 600
+    m = metric(@metric)
+    # Recorded for the second day of a two-day window only, as if started then.
+    History.write(Lookback, m, %{route: "/"}, 600, (now - @day)..(now - 600), row(10, 50.0))
+    :sys.get_state(Lookback.Flusher.name(Lookback))
+
+    assert {:ok, %{series: [%{coverage: coverage} | _]}} =
+             Lookback.query(@metric, from: now - 2 * @day, to: now, points: 48)
+
+    assert_in_delta coverage, 0.5, 0.05
+  end
 end

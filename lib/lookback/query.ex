@@ -141,7 +141,8 @@ defmodule Lookback.Query do
          )}
       end)
 
-    coverage = Chart.mean_or_nil(s.coverage)
+    # A bucket with no rows is time nothing was recorded: it counts as 0.
+    coverage = Chart.mean_or_nil(Enum.map(s.coverage, &(&1 || 0)))
     base = %{measures: measures, coverage: coverage && Float.round(coverage, 2)}
 
     if payload.kind == :counter,
