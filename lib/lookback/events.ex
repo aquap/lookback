@@ -170,8 +170,9 @@ defmodule Lookback.Events do
 
   @doc "A marker's label: `release <vsn> <id>`, `migration <version>`, a mark's text."
   # A release is named by the host's :release value, else by its fingerprint.
+  # A release's commit when known; a fingerprint stays in the detail, since it is not a commit.
   def label(:deploy, data),
-    do: "release #{data[:vsn]} #{String.slice(data[:release] || data[:fingerprint] || "", 0, 7)}"
+    do: String.trim("release #{data[:vsn]} #{String.slice(data[:release] || "", 0, 7)}")
 
   def label(:restart, _data), do: "restart"
   def label(:migration, data), do: "migration #{data[:version]}"

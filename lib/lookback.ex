@@ -238,7 +238,7 @@ defmodule Lookback do
 
       {:ok,
        %{metric: "phoenix.router_dispatch.stop.duration", kind: :distribution,
-         unit: "millisecond", tier: 600, compare: :week, rank: "by change vs week",
+         unit: "millisecond", tier: 600, compare: :week, rank: "by change in p99 vs week",
          from: ~U[2026-11-29 12:00:00Z], to: ~U[2026-12-06 12:00:00Z],
          series: [
            %{label: "/posts/:id", tags: %{"route" => "/posts/:id"},

@@ -70,6 +70,10 @@ defmodule Lookback.AcceptanceTest do
     day = p50(view, day)
     assert %{cols: %{p50: p50}} = Enum.find(day.series, &(&1.label == "all"))
     assert length(p50) == 144
+    # While zoomed, no range is shown as selected and the page says how to go back.
+    html = render(view)
+    assert html =~ "Zoomed in; double-click a chart to go back."
+    refute html =~ ~r/btn-primary btn-sm"[^>]*>13mo/
   end
 
   test "a range view redraws when a minute closes; a zoomed view does not" do
@@ -156,7 +160,9 @@ defmodule Lookback.AcceptanceTest do
       end)
     end
 
-    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=7d")
+    {:ok, view, html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=7d")
+    # Titled as LiveDashboard's Metrics page titles it, with the tags in brackets.
+    assert html =~ "phoenix.router_dispatch.stop.duration (route)"
     assert_push_event view, "lookback:data", %{id: @chart} = top
     assert length(top.series) == 10
     assert ["all", "/r12", "/r11" | _] = Enum.map(top.series, & &1.label)
@@ -240,7 +246,7 @@ defmodule Lookback.AcceptanceTest do
     {:ok, view, _html} =
       live(build_conn(), "/dashboard/lookback?nav=phoenix&range=7d&compare=week")
 
-    assert_push_event view, "lookback:data", %{id: @chart, rank: "by change vs week"} = cmp
+    assert_push_event view, "lookback:data", %{id: @chart, rank: "by change in p99 vs week"} = cmp
     # /new has no values a week ago, and /slow's p99 is hidden (5 samples per
     # row), so both follow the changed series, by total time.
     assert ["all", "/busy", "/new", "/slow" | _] = Enum.map(cmp.series, & &1.label)

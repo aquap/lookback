@@ -252,6 +252,7 @@ defmodule Lookback.Page do
             payload
             |> Chart.scale(metric.unit)
             |> Chart.measure(Map.get(socket.assigns.measures, id, %{}))
+            |> time_total()
 
           push_event(
             socket,
@@ -261,6 +262,7 @@ defmodule Lookback.Page do
               ranked: ranked,
               markers: markers,
               copying: Enum.any?(series.(metric), &MapSet.member?(copying, &1.id)),
+              zone: zone(socket.assigns.config),
               empty: empty(payload, series.(metric))
             })
           )
@@ -269,6 +271,12 @@ defmodule Lookback.Page do
   end
 
   defp push_charts(socket, _from, _to, _now), do: socket
+
+  # The total of a time distribution is time spent.
+  defp time_total(%{rank: "by total", unit: unit} = payload) when unit in ["µs", "ms", "s"],
+    do: %{payload | rank: "by total time"}
+
+  defp time_total(payload), do: payload
 
   defp by_route(payload, class) do
     Enum.reduce(payload.series, %{}, fn
@@ -386,6 +394,32 @@ defmodule Lookback.Page do
 
   defp chart_id(metric), do: Enum.join(metric.name, "-")
 
+  # The metric's name with its tags in brackets, as LiveDashboard's Metrics page titles a chart.
+  defp title(%{tags: []} = metric), do: Enum.join(metric.name, ".")
+  defp title(metric), do: "#{Enum.join(metric.name, ".")} (#{Enum.join(metric.tags, ", ")})"
+
+  # The zone a configured `timezone:` names, for the charts' times; nil for the
+  # default, UTC, where the browser's own zone reads better.
+  defp zone(config) do
+    case Map.get(config, :timezone, "Etc/UTC") do
+      "Etc/UTC" -> nil
+      zone -> zone
+    end
+  end
+
+  # A warning's start in the configured time zone, as the charts show times.
+  defp since_text(since, config) do
+    utc = DateTime.from_unix!(since)
+
+    dt =
+      case DateTime.shift_zone(utc, (config && Map.get(config, :timezone)) || "Etc/UTC") do
+        {:ok, dt} -> dt
+        _ -> utc
+      end
+
+    Calendar.strftime(dt, "%-d %b %Y, %H:%M ") <> dt.zone_abbr
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -394,11 +428,16 @@ defmodule Lookback.Page do
     </style>
     {hook_script()}
     <p :if={@config == nil}>Lookback is not running on {@page.node}.</p>
-    <.card :if={@warnings != []} title="Lookback warnings">
-      <p :for={w <- @warnings}>
-        <code>{w.code}</code> {w.message} (since {DateTime.from_unix!(w.since)})
-      </p>
-    </.card>
+    <div :if={@warnings != []}>
+      <h5 class="card-title">Lookback warnings</h5>
+      <div class="card mb-4">
+        <div class="card-body small">
+          <p :for={w <- @warnings} class="mb-1">
+            <code>{w.code}</code> {w.message} (since {since_text(w.since, @config)})
+          </p>
+        </div>
+      </div>
+    </div>
     <.live_nav_bar
       :if={@groups != []}
       id="lookback-nav"
@@ -413,7 +452,11 @@ defmodule Lookback.Page do
         patch={
           live_dashboard_path(@socket, @page, nav: elem(@group, 0), range: range, compare: @compare)
         }
-        class={if range == @range, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
+        class={
+          if range == @range and @zoom == nil,
+            do: "btn btn-primary btn-sm",
+            else: "btn btn-link btn-sm"
+        }
       >{range}</.link>
       <span class="ml-3 small">compare</span>
       <%= for {compare, _} <- compares() do %>
@@ -441,8 +484,11 @@ defmodule Lookback.Page do
         }
       >{label}</button>
     </div>
+    <p :if={@zoom} class="small text-muted mb-2">
+      Zoomed in; double-click a chart to go back.
+    </p>
     <div :for={metric <- (@group && elem(@group, 1)) || []} class="mb-4">
-      <.card inner_title={Enum.join(metric.name, ".")}>
+      <.card inner_title={title(metric)}>
         <div
           id={chart_id(metric)}
           phx-hook=".LookbackChart"

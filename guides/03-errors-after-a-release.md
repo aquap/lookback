@@ -31,9 +31,9 @@ Chart: `phoenix.router_dispatch.exception.count` (exceptions per route and statu
 ![Exceptions by route, with the 5xx share column and "new" in the vs week column](images/03-exceptions-by-route.png)
 
 1. The route's 5xx share: raised and sent 5xx errors as a share of its requests.
-2. "total new" in the "vs week" column: the route had no 5xx errors a week earlier.
+2. "count new" in the "vs week" column: the route had no 5xx errors a week earlier.
 
-Typically the 5xx line rises at a release marker and falls at the next one, the fix. In the exceptions table, the route at fault shows a 5xx share that was zero the week before; with compare on, its "vs week" column reads "total new" rather than a percentage, since a rise from zero has no sensible ratio.
+Typically the 5xx line rises at a release marker and falls at the next one, the fix. In the exceptions table, the route at fault shows a 5xx share that was zero the week before; with compare on, its "vs week" column reads "count new" rather than a percentage, since a rise from zero has no sensible ratio.
 
 The status chart counts what the client received, including 404s for paths with no route and 403s from a failed CSRF check, which never reach a controller. Static files and the LiveView websocket do not pass through it.
 

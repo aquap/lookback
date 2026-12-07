@@ -69,7 +69,7 @@ defmodule Lookback.QueryTest do
     assert {:ok, r} =
              Lookback.query(@metric, from: now - 7 * @day, to: now + 5, compare: :week, points: 7)
 
-    assert %{kind: :distribution, tier: 600, compare: :week, rank: "by change vs week"} = r
+    assert %{kind: :distribution, tier: 600, compare: :week, rank: "by change in p99 vs week"} = r
     assert [%{label: "/posts/:id"} = posts, %{label: "/"} = root] = r.series
     assert_in_delta posts.change, 2.0, 0.05
     assert_in_delta root.change, 0.0, 0.01
