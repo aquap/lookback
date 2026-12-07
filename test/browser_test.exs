@@ -145,11 +145,12 @@ defmodule Lookback.BrowserTest do
     File.mkdir_p!(log)
     {:ok, [], 0} = Lookback.Events.open(log)
 
-    # One migrate run inserts 30 versions within seconds; 40 marks an hour apart
+    # A release whose migrate run inserts 30 versions within seconds; 40 marks an hour apart
     # need more label rows than the plot has.
     migrations = for i <- 1..30, do: {run + i, :migration, %{repo: "Repo", version: "#{i}"}}
     marks = for i <- 1..40, do: {now - 2 * @day + i * @hour, :mark, %{label: "mark #{i}"}}
-    Lookback.Events.append(log, migrations ++ marks)
+    release = {run, :deploy, %{vsn: "1.2.0"}}
+    Lookback.Events.append(log, [release | migrations] ++ marks)
 
     start_supervised!(
       {TestApp.Telemetry, otp_app: :lookback, path: dir, ticker: false, store: :file}
@@ -188,6 +189,9 @@ defmodule Lookback.BrowserTest do
     for l <- result["labels"], do: assert(l["y"] < result["plot"]["bottom"])
     assert result["tip"] =~ "30 migrations"
     assert result["tip"] =~ "migration 1 to migration 30"
+    # The release at the same moment is listed too, on its own row.
+    assert [_, _] = String.split(result["tip"], "\n")
+    assert result["tip"] =~ "release 1.2.0"
   end
 
   test "a line joins across minutes with no events and breaks where rows are missing" do
