@@ -286,6 +286,8 @@ defmodule Lookback.AcceptanceTest do
     Lookback.mark("load test")
     :sys.get_state(Lookback.Flusher.name(Lookback))
     get(build_conn(), "/dashboard/lookback")
+    # The request's series register through the Flusher; the chart exists once they have.
+    :sys.get_state(Lookback.Flusher.name(Lookback))
     {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=1h")
     assert_push_event view, "lookback:data", %{id: @chart, markers: [_ | _] = markers}
     assert Enum.any?(markers, &(&1.kind == :mark))
