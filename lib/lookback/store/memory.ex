@@ -29,15 +29,17 @@ defmodule Lookback.Store.Memory do
   def range(table, header, step, from, to) do
     %{length: length} = Enum.find(header.tiers, &(&1.step == step))
     from = Lookback.Header.start(header, step, from)
+    to = max(from, Lookback.Header.start(header, step, to + step - 1))
+    # The ring holds at most `length` slots: the newest ones of the range.
+    from = max(from, to - length * step)
 
-    n =
-      min(div(max(from, Lookback.Header.start(header, step, to + step - 1)) - from, step), length)
+    for t <- from..(to - step)//step, from < to, do: row(table, header, step, t)
+  end
 
-    for i <- 0..(n - 1)//1, t = from + i * step do
-      case :ets.lookup(table, {header.id, step, slot(header, step, t)}) do
-        [{_, ^t, row}] -> {t, row}
-        _ -> {t, nil}
-      end
+  defp row(table, header, step, t) do
+    case :ets.lookup(table, {header.id, step, slot(header, step, t)}) do
+      [{_, ^t, row}] -> {t, row}
+      _ -> {t, nil}
     end
   end
 

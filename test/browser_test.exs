@@ -265,4 +265,49 @@ defmodule Lookback.BrowserTest do
     {out, 0} = System.cmd("node", [script, url], env: [{"SHOT", System.get_env("SHOT", "")}])
     Jason.decode!(out)
   end
+
+  test "a chart with nothing recorded draws when its first minute closes" do
+    import Telemetry.Metrics
+    stop_supervised!(TestApp.Telemetry)
+    metric = summary("test.op.duration")
+
+    start_supervised!(
+      {TestApp.Telemetry,
+       otp_app: :lookback, ticker: false, host_metrics: false, metrics: [metric]}
+    )
+
+    # Two minutes back: a row stamped with the current second falls outside a
+    # window that ends now.
+    minute = div(System.os_time(:second), 60) * 60 - 120
+    Lookback.Flusher.tick(Lookback, at: minute)
+
+    script = Path.expand("browser/first_point.js", __DIR__)
+    url = "http://localhost:4123/dashboard/lookback?range=1h"
+
+    port =
+      Port.open({:spawn_executable, System.find_executable("node")}, [
+        :binary,
+        {:line, 65_536},
+        args: [script, url, "test-op-duration"]
+      ])
+
+    assert_receive {^port, {:data, {:eol, "ready"}}}, 15_000
+
+    :telemetry.execute([:test, :op], %{duration: 5})
+    Lookback.Flusher.tick(Lookback, at: minute + 60)
+    for pid <- live_views(), do: send(pid, :refresh)
+    Port.command(port, "go\n")
+
+    assert_receive {^port, {:data, {:eol, out}}}, 15_000
+    result = Jason.decode!(out)
+    assert result["errors"] == []
+    assert result["drawn"], result["text"]
+  end
+
+  defp live_views do
+    for pid <- Process.list(),
+        {:dictionary, d} <- [Process.info(pid, :dictionary)],
+        match?({Phoenix.LiveDashboard.PageLive, _, _}, d[:"$initial_call"]),
+        do: pid
+  end
 end

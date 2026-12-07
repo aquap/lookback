@@ -48,7 +48,7 @@ defmodule Lookback.Chart do
     {from, width} =
       if days,
         do: {hd(days), 86_400 * ceil(width / 86_400)},
-        else: {grid(from, first.offset, step, width), width}
+        else: {held(grid(from, first.offset, step, width), first, step, width, to), width}
 
     kind = first.kind
     round = if Keyword.get(opts, :round, true), do: &round3/1, else: & &1
@@ -186,6 +186,14 @@ defmodule Lookback.Chart do
   def grid(from, offset, step, width) do
     o = Integer.mod(offset, step)
     Integer.floor_div(from - o, width) * width + o
+  end
+
+  # A grid start no earlier than the oldest slot the tier holds for a window
+  # ending at `to`, so the store's rows begin at the first display bucket.
+  defp held(from, header, step, width, to) do
+    %{length: length} = Enum.find(header.tiers, &(&1.step == step))
+    oldest = Lookback.Header.start(header, step, to + step - 1) - length * step
+    if from < oldest, do: from + width * ceil((oldest - from) / width), else: from
   end
 
   defp group(rows, nil, from, width),

@@ -104,6 +104,36 @@ defmodule Lookback.AcceptanceTest do
     refute_push_event view, "lookback:data", %{id: @chart}, 50
   end
 
+  test "a minute's first requests draw, though too few for a p99" do
+    minute = div(System.os_time(:second), 60) * 60 - 120
+    Lookback.Flusher.tick(Lookback, at: minute)
+    for _ <- 1..3, do: get(build_conn(), "/fail/sent")
+    Lookback.Flusher.tick(Lookback, at: minute + 60)
+
+    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=1h")
+    assert_push_event view, "lookback:data", %{id: @chart, empty: nil, series: series}
+    assert Enum.any?(series, & &1.sparse)
+  end
+
+  test "the newest closed minute is drawn at 30 days, where the window exceeds the tier's rows" do
+    import Telemetry.Metrics
+    stop_supervised!(TestApp.Telemetry)
+    metric = counter("test.op.count")
+
+    start_supervised!(
+      {TestApp.Telemetry,
+       otp_app: :lookback, ticker: false, host_metrics: false, metrics: [metric]}
+    )
+
+    minute = div(System.os_time(:second), 60) * 60 - 120
+    Lookback.Flusher.tick(Lookback, at: minute)
+    :telemetry.execute([:test, :op], %{count: 1}, %{})
+    Lookback.Flusher.tick(Lookback, at: minute + 60)
+
+    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?range=30d")
+    assert_push_event view, "lookback:data", %{id: "test-op-count", empty: nil}
+  end
+
   test "a metric with nothing recorded says so" do
     {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=vm&range=1h")
     assert_push_event view, "lookback:data", %{id: "vm-memory-total", empty: %{since: nil}}
