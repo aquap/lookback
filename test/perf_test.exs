@@ -145,20 +145,42 @@ defmodule Lookback.PerfTest do
     report(:writes_per_s, calls / (10 * 60), budget(:writes_per_s, 10))
   end
 
+  # Lookback's own memory, not the whole VM's, which varies by about 2 MB
+  # between runs and counts memory the collector has freed but not yet returned.
   test "memory at 1,000 series", %{tmp_dir: dir} do
-    :erlang.garbage_collect()
-    before = :erlang.memory(:total)
     series(dir, 1_000)
     Flusher.tick(Lookback, at: 1_700_000_040)
     pid = Process.whereis(Flusher.name(Lookback))
     :erlang.garbage_collect(pid)
-    :erlang.garbage_collect()
-    # On OTP 28, memory freed by these collections is still counted straight
-    # after them (about 4 MB here) and gone 100 ms later.
-    Process.sleep(200)
-    mb = (:erlang.memory(:total) - before) / 1_048_576
-    report(:memory_mb, mb, budget(:memory_mb, 12))
+    report(:memory_mb, owned_bytes(Lookback) / 1_048_576, budget(:memory_mb, 12))
   end
+
+  # Lookback's processes, the ETS tables they own, and its persistent_term
+  # entries with the counters and atomics arrays they point to.
+  defp owned_bytes(sup) do
+    pids = [Process.whereis(sup) | for({_, p, _, _} <- Supervisor.which_children(sup), do: p)]
+    procs = Enum.sum(for p <- pids, do: elem(Process.info(p, :memory), 1))
+    tables = for t <- :ets.all(), :ets.info(t, :owner) in pids, do: :ets.info(t, :memory)
+    terms = for {{Lookback.Recorder, _} = k, v} <- :persistent_term.get(), do: {k, v}
+    terms = terms ++ for {{Lookback.Recorder, _, _} = k, v} <- :persistent_term.get(), do: {k, v}
+    words = Enum.sum(tables) + Enum.sum(for t <- terms, do: :erts_debug.flat_size(t))
+    arrays = terms |> arrays(%{}) |> Map.values() |> Enum.sum()
+    procs + words * :erlang.system_info(:wordsize) + arrays
+  end
+
+  defp arrays({:atomics, ref} = c, acc) when is_reference(ref),
+    do: Map.put(acc, ref, :counters.info(c).memory)
+
+  defp arrays(ref, acc) when is_reference(ref) do
+    Map.put(acc, ref, :atomics.info(ref).memory)
+  rescue
+    ArgumentError -> acc
+  end
+
+  defp arrays(t, acc) when is_tuple(t), do: arrays(Tuple.to_list(t), acc)
+  defp arrays(l, acc) when is_list(l), do: Enum.reduce(l, acc, &arrays/2)
+  defp arrays(m, acc) when is_map(m), do: arrays(Map.to_list(m), acc)
+  defp arrays(_, acc), do: acc
 
   test "page load, 13-month view, 3 charts", %{tmp_dir: dir} do
     metrics = for n <- 1..3, do: distribution("perf.chart#{n}.duration")
