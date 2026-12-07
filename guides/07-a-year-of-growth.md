@@ -7,7 +7,7 @@ We're looking at how load has grown over the year, and whether the machine's kee
 Set the range to **13mo**. Useful charts:
 
 - The requests chart on the **phoenix** tab: the "all" line is total traffic.
-- `lookback.host.cpu.utilisation`, `lookback.host.memory.used` and `lookback.host.disk.free` on the **lookback** tab.
+- `host.cpu.utilisation`, `host.memory.used` and `host.disk.free` on the **host** tab.
 - `my_app.repo.pool.busy` on the repo's tab, if the app has a database.
 
 To compare a month with the same month last year, set the range to **30d** and compare to **year**, which draws the window 364 days earlier (364 rather than 365, so that weekdays line up). This needs 13 months of history, and it does not work at the 13mo range itself: storage holds 400 days, so a 13-month window shifted back a year finds only its last few weeks.

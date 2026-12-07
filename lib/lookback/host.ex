@@ -15,10 +15,15 @@ defmodule Lookback.Host do
 
   def metrics do
     [
-      last_value("lookback.host.cpu.utilisation", unit: :percent),
-      last_value("lookback.host.memory.used", unit: :byte),
-      last_value("lookback.host.memory.total", unit: :byte),
-      last_value("lookback.host.disk.free", unit: :byte, tags: [:mount])
+      # Named host.* so they sit on a "host" tab; the events stay under :lookback.
+      last_value("host.cpu.utilisation", event_name: [:lookback, :host, :cpu], unit: :percent),
+      last_value("host.memory.used", event_name: [:lookback, :host, :memory], unit: :byte),
+      last_value("host.memory.total", event_name: [:lookback, :host, :memory], unit: :byte),
+      last_value("host.disk.free",
+        event_name: [:lookback, :host, :disk],
+        unit: :byte,
+        tags: [:mount]
+      )
     ]
   end
 

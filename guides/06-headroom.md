@@ -6,11 +6,11 @@ We're checking how close the app gets to its limits at its busiest hour, and whi
 
 Set the range to **7d**, so that every weekday peak is in view. The charts are last values sampled every 10 seconds. A single-series chart draws last, min and max together: read the max line, or the peak column in the table, for each period's highest sample. Where a chart has several series, such as disk free with several mounts, choose the max measure in the table.
 
-On the **lookback** tab (host charts need `:os_mon` in `extra_applications`):
+On the **host** tab (these charts need `:os_mon` in `extra_applications`):
 
-- `lookback.host.cpu.utilisation`: CPU in percent.
-- `lookback.host.memory.used` against `lookback.host.memory.total`.
-- `lookback.host.disk.free`, one series per mount.
+- `host.cpu.utilisation`: CPU in percent.
+- `host.memory.used` against `host.memory.total`.
+- `host.disk.free`, one series per mount.
 On the repo's tab (named after the app, such as **my_app**):
 
 - `my_app.repo.pool.busy` and `my_app.repo.pool.queue`: database connections in use, and callers waiting for one.
@@ -44,7 +44,7 @@ Whichever resource gets closest to its limit at the weekly peak is the one to pl
 ```elixir
 week_ago = DateTime.add(DateTime.utc_now(), -7, :day)
 Lookback.query("my_app.repo.pool.busy", from: week_ago)
-Lookback.query("lookback.host.cpu.utilisation", from: week_ago)
+Lookback.query("host.cpu.utilisation", from: week_ago)
 ```
 
 Each series' `measures.max.peak` is the highest sample in the window.

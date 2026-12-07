@@ -4,7 +4,7 @@ Memory use looks higher than it used to. We're interested in knowing if it's jus
 
 ## Where to look
 
-On the **vm** tab, `vm.memory.total` is the memory the BEAM has allocated. On the **lookback** tab, `lookback.host.memory.used` and `lookback.host.memory.total` show the whole machine (these need `:os_mon` in `extra_applications`). Start at **90d**, then try **13mo**.
+On the **vm** tab, `vm.memory.total` is the memory the BEAM has allocated. On the **host** tab, `host.memory.used` and `host.memory.total` show the whole machine (these need `:os_mon` in `extra_applications`). Start at **90d**, then try **13mo**.
 
 These charts are last values sampled every 10 seconds. Each stored row keeps the minimum and maximum of its samples, and a single-series chart draws last, min and max together, so long ranges still show the peaks and troughs of each hour.
 
