@@ -145,10 +145,14 @@ defmodule Lookback.BrowserTest do
     File.mkdir_p!(log)
     {:ok, [], 0} = Lookback.Events.open(log)
 
-    # A release whose migrate run inserts 30 versions within seconds; 40 marks an hour apart
-    # need more label rows than the plot has.
+    # A release whose migrate run inserts 30 versions within seconds; 40 long-labelled
+    # marks an hour apart (about 6 px at 7d) need far more label rows than the plot has.
     migrations = for i <- 1..30, do: {run + i, :migration, %{repo: "Repo", version: "#{i}"}}
-    marks = for i <- 1..40, do: {now - 2 * @day + i * @hour, :mark, %{label: "mark #{i}"}}
+
+    marks =
+      for i <- 1..40,
+          do: {now - 2 * @day + i * @hour, :mark, %{label: "mark #{i} of the load test"}}
+
     release = {run, :deploy, %{vsn: "1.2.0"}}
     Lookback.Events.append(log, [release | migrations] ++ marks)
 
@@ -185,7 +189,7 @@ defmodule Lookback.BrowserTest do
     assert "30 migrations" in texts
     refute Enum.any?(texts, &(&1 =~ ~r/^migration /))
     assert Enum.any?(texts, &(&1 =~ ~r/^mark /))
-    assert length(texts) < 41
+    assert length(Enum.uniq(texts)) < 30
     for l <- result["labels"], do: assert(l["y"] < result["plot"]["bottom"])
     assert result["tip"] =~ "30 migrations"
     assert result["tip"] =~ "migration 1 to migration 30"
