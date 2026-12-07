@@ -19,11 +19,11 @@ Lookback keeps 13 months of Phoenix LiveDashboard metrics on local disk and adds
    ]
    ```
 
-3. Point LiveDashboard at Lookback in the router:
+3. Add the Lookback page and its history to the router's `live_dashboard` call, keeping your own `metrics:` list:
 
    ```elixir
    live_dashboard "/dashboard",
-     metrics: Lookback.Metrics,
+     metrics: MyAppWeb.Telemetry,
      metrics_history: {Lookback, :metrics_history, []},
      additional_pages: [lookback: Lookback.Page]
    ```
@@ -43,7 +43,7 @@ With no options, Lookback records:
 - BEAM memory and run queues, and host CPU, memory and disk when `:os_mon` is in `extra_applications`;
 - LiveView socket connections.
 
-LiveDashboard's own Metrics page shows the same list, and after a restart it starts with the last hour rather than an empty chart.
+LiveDashboard's Metrics page keeps its own charts. Where Lookback records a metric of the same name (endpoint and route latency, repo times, VM memory and run queues), the chart opens with the last hour filled in after a restart. The others, such as channel and socket durations, start empty as before. To see Lookback's list on that page instead, set `metrics: Lookback.Metrics`.
 
 ## The Lookback page
 

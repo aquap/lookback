@@ -192,6 +192,34 @@ defmodule Lookback.RecordingTest do
     query_time = Enum.find(metrics, &(&1.name == [:test_app, :repo, :query, :query_time]))
     sources = Lookback.metrics_history(query_time) |> Enum.map(& &1.label) |> Enum.sort()
     assert sources == ~w(authors comments posts raw tags)
+
+    # The host's own untagged summary (as phx.new generates it) reads the
+    # per-source series combined into one.
+    host =
+      Telemetry.Metrics.summary("test_app.repo.query.query_time", unit: {:native, :millisecond})
+
+    assert [%{measurement: _}] = Lookback.metrics_history(host)
+  end
+
+  test "metrics_history answers the host's vm summaries from Lookback's last values", %{
+    tmp_dir: dir
+  } do
+    stop_supervised!(TestApp.Telemetry)
+
+    start_supervised!(
+      {TestApp.Telemetry,
+       otp_app: :lookback, path: dir, ticker: false, metrics: Lookback.Metrics.vm()}
+    )
+
+    t0 = div(System.os_time(:second), 60) * 60 - 10 * 60
+    :telemetry.execute([:vm, :memory], %{total: 2_048_000})
+    :sys.get_state(Flusher.name(Lookback))
+    Flusher.tick(Lookback, at: t0)
+    :telemetry.execute([:vm, :memory], %{total: 4_096_000})
+    Flusher.tick(Lookback, at: t0 + 60)
+
+    host = Telemetry.Metrics.summary("vm.memory.total", unit: {:byte, :kilobyte})
+    assert [%{measurement: 4096.0}] = Lookback.metrics_history(host)
   end
 
   defp fail(kind) do

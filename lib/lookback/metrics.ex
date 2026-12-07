@@ -2,8 +2,8 @@ defmodule Lookback.Metrics do
   @moduledoc """
   Default metric definitions.
 
-  `metrics/0` lets LiveDashboard's router option name this module
-  (`metrics: Lookback.Metrics`) so its Metrics page and Lookback share one list.
+  `metrics/0` lets the router option `metrics: Lookback.Metrics` show
+  Lookback's list on LiveDashboard's Metrics page in place of the host's own.
   """
 
   import Telemetry.Metrics

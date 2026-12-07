@@ -6,7 +6,7 @@ defmodule Lookback do
 
   1. Add `{:lookback, "~> 0.9"}` to `mix.exs`.
   2. Add `Lookback` to the children of `MyAppWeb.Telemetry`.
-  3. In the router's `live_dashboard` call, set `metrics: Lookback.Metrics`,
+  3. In the router's `live_dashboard` call, keep `metrics:` as it is and add
      `metrics_history: {Lookback, :metrics_history, []}` and
      `additional_pages: [lookback: Lookback.Page]`.
 
@@ -149,6 +149,11 @@ defmodule Lookback do
   from the 1-minute tier. Never raises; returns `[]` when Lookback is not
   running, the metric is not recorded, or anything fails.
 
+  `metric` may be the host's own definition rather than Lookback's: it is
+  matched by name, and a metric with fewer tags than the recorded one (an
+  untagged query time against Lookback's per-table series) reads the
+  recorded series combined.
+
       live_dashboard "/dashboard", metrics_history: {Lookback, :metrics_history, []}
   """
   def metrics_history(metric, name \\ __MODULE__) do
@@ -162,18 +167,47 @@ defmodule Lookback do
     now = System.os_time(:second)
     from = div(now, 60) * 60 - 3_600
     name_strings = Lookback.Series.name(metric)
-    tag_keys = Enum.map(metric.tags, &to_string/1) |> Enum.sort()
+    keys = Enum.map(metric.tags, &to_string/1) |> Enum.sort()
+    headers = Enum.filter(headers(name), &(&1.name == name_strings))
+    exact = Enum.filter(headers, &(&1.tags |> Map.keys() |> Enum.sort() == keys))
 
-    for h <- headers(name),
-        h.name == name_strings,
-        h.tags |> Map.keys() |> Enum.sort() == tag_keys,
-        column = history_column(Lookback.Series.kind(metric), h.kind),
-        {t, row} <- store(config, :range, [h, 60, from, now]),
-        v = row && history_value(column, row),
-        v != nil do
-      %{label: history_label(metric.tags, h.tags), measurement: v, time: t * 1_000_000}
+    # A metric with fewer tags than the recorded one, such as the generated
+    # untagged query_time against Lookback's per-table one, gets the recorded
+    # series combined: counts summed, means weighted by count.
+    {headers, combine?} = if exact == [], do: {wider(headers, keys), true}, else: {exact, false}
+
+    rows =
+      for h <- headers,
+          column = history_column(Lookback.Series.kind(metric), h.kind),
+          column in [:count, :mean] or not combine?,
+          {t, row} <- store(config, :range, [h, 60, from, now]),
+          row,
+          do: {history_label(metric.tags, h.tags), t, column, row}
+
+    if combine? do
+      rows
+      |> Enum.group_by(fn {label, t, column, _} -> {label, t, column} end, &elem(&1, 3))
+      |> Enum.sort_by(fn {{_, t, _}, _} -> t end)
+      |> Enum.flat_map(fn {{label, t, column}, rows} ->
+        row = %{
+          count: Enum.sum_by(rows, &(&1[:count] || 0)),
+          sum: Enum.sum_by(rows, &(&1[:sum] || 0))
+        }
+
+        point(label, t, history_value(column, row))
+      end)
+    else
+      Enum.flat_map(rows, fn {label, t, column, row} ->
+        point(label, t, history_value(column, row))
+      end)
     end
   end
+
+  defp wider(headers, keys),
+    do: Enum.filter(headers, fn h -> Enum.all?(keys, &Map.has_key?(h.tags, &1)) end)
+
+  defp point(_label, _t, nil), do: []
+  defp point(label, t, v), do: [%{label: label, measurement: v, time: t * 1_000_000}]
 
   @doc """
   One metric's history over a window, ranked and summarised as on the page.
@@ -235,6 +269,7 @@ defmodule Lookback do
   defp history_column(:summary, kind) when kind in [:summary, :distribution], do: :mean
   defp history_column(:last_value, :last_value), do: :last
   defp history_column(:last_value, kind) when kind in [:summary, :distribution], do: :mean
+  defp history_column(:summary, :last_value), do: :last
   defp history_column(:sum, :sum), do: :sum
   defp history_column(:distribution, :distribution), do: :p50
   defp history_column(_wanted, _stored), do: nil
