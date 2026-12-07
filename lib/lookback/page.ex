@@ -440,18 +440,17 @@ defmodule Lookback.Page do
         }
       >{label}</button>
     </div>
-    <.card
-      :for={metric <- (@group && elem(@group, 1)) || []}
-      inner_title={Enum.join(metric.name, ".")}
-    >
-      <div
-        id={chart_id(metric)}
-        phx-hook=".LookbackChart"
-        phx-update="ignore"
-        data-unit={unit(metric)}
-      >
-      </div>
-    </.card>
+    <div :for={metric <- (@group && elem(@group, 1)) || []} class="mb-4">
+      <.card inner_title={Enum.join(metric.name, ".")}>
+        <div
+          id={chart_id(metric)}
+          phx-hook=".LookbackChart"
+          phx-update="ignore"
+          data-unit={unit(metric)}
+        >
+        </div>
+      </.card>
+    </div>
     """
   end
 
