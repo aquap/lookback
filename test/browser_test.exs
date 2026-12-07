@@ -136,6 +136,45 @@ defmodule Lookback.BrowserTest do
     assert result["back"] == result["before"]
   end
 
+  test "a line joins across minutes with no events and breaks where rows are missing" do
+    import Telemetry.Metrics
+    stop_supervised!(TestApp.Telemetry)
+    metric = summary("test.op.duration")
+
+    start_supervised!(
+      {TestApp.Telemetry,
+       otp_app: :lookback, ticker: false, host_metrics: false, metrics: [metric]}
+    )
+
+    t0 = div(System.os_time(:second), 60) * 60 - 30 * 60
+
+    row = fn t ->
+      if rem(div(t - t0, 60), 5) == 0,
+        do: %{count: 2, sum: 8.0, min: 1.0, max: 7.0},
+        else: %{count: 0, sum: 0}
+    end
+
+    # Ten minutes recorded, five missing (the app was down), ten recorded.
+    History.write(Lookback, metric, %{}, 60, t0..(t0 + 9 * 60), row)
+    History.write(Lookback, metric, %{}, 60, (t0 + 15 * 60)..(t0 + 24 * 60), row)
+
+    script = Path.expand("browser/gaps.js", __DIR__)
+    url = "http://localhost:4123/dashboard/lookback?nav=test&range=1h"
+
+    {out, 0} =
+      System.cmd("node", [script, url, "test-op-duration"],
+        env: [{"SHOT", System.get_env("SHOT", "")}]
+      )
+
+    assert %{"lines" => lines, "errors" => []} = Jason.decode!(out)
+
+    # Values every fifth minute. The coloured line breaks at every empty
+    # minute; its grey twin joins across them, but not across the five
+    # missing minutes or past the last value.
+    assert lines["mean"] =~ ~r/^n*vnnnnvnnnnnnnnnvnnnnvn*$/
+    assert lines["mean (no events)"] =~ ~r/^n*vuuuuvnnnnnnnnnvuuuuvn*$/
+  end
+
   defp chart(query) do
     script = Path.expand("browser/chart.js", __DIR__)
     url = "http://localhost:4123/dashboard/lookback?nav=phoenix&" <> query
