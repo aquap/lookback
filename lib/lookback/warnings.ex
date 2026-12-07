@@ -16,7 +16,7 @@ defmodule Lookback.Warnings do
       "a route tag is not one of the router's routes; tag by route, not by request path",
     handler_error: "the telemetry handler raised and the event was skipped",
     clock_step:
-      "the wall clock moved backwards; events are added to the open minute until the clock passes the last closed one",
+      "the wall clock stepped; after a step back, events are added to the open minute until the clock passes the last closed one; after a step forward, the skipped minutes have no rows",
     flusher_late:
       "Lookback handled a minute boundary late, so events from the late seconds were counted in the minute before; the Flusher was blocked or the VM overloaded",
     no_os_mon: "host metrics need :os_mon in extra_applications",

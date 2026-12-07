@@ -372,8 +372,10 @@ defmodule Lookback.Flusher do
     if repeat?(state, t) do
       {:reply, :ok, state}
     else
+      if skipped?(state, t), do: warn(state, :clock_step, %{from: state.open, to: t})
+      minute = closing(state, t)
       half = flip(state)
-      {:reply, :ok, state |> advance(t) |> close(t - 60, half)}
+      {:reply, :ok, state |> advance(t) |> close(minute, half)}
     end
   end
 
@@ -448,21 +450,29 @@ defmodule Lookback.Flusher do
   end
 
   @impl true
-  def handle_info(:boundary, state) do
+  def handle_info({:boundary, deadline}, state) do
     t = div(System.os_time(:second), 60) * 60
     schedule_boundary()
 
     if repeat?(state, t) do
       {:noreply, state}
     else
-      late = System.os_time(:millisecond) - t * 1_000
-      if late > @grace, do: warn(state, :flusher_late, %{seconds: div(late, 1_000)})
+      # Lateness in monotonic time: a forward clock step is not lateness.
+      late = System.monotonic_time(:millisecond) - deadline
+
+      cond do
+        late > @grace -> warn(state, :flusher_late, %{seconds: div(late, 1_000)})
+        skipped?(state, t) -> warn(state, :clock_step, %{from: state.open, to: t})
+        true -> :ok
+      end
+
       # A minute still waiting for its close is closed before the flip, or the
       # flip would reopen its half and its rows would land under a later minute.
       state = with %{pending: {minute, half}} <- state, do: close(state, minute, half)
+      minute = closing(state, t)
       half = flip(state)
       Process.send_after(self(), :close, @grace)
-      {:noreply, %{advance(state, t) | pending: {t - 60, half}}}
+      {:noreply, %{advance(state, t) | pending: {minute, half}}}
     end
   end
 
@@ -616,11 +626,22 @@ defmodule Lookback.Flusher do
   end
 
   defp schedule_boundary do
-    ms = System.os_time(:millisecond)
-    Process.send_after(self(), :boundary, 60_000 - rem(ms, 60_000))
+    ms = 60_000 - rem(System.os_time(:millisecond), 60_000)
+    Process.send_after(self(), {:boundary, System.monotonic_time(:millisecond) + ms}, ms)
   end
 
   defp advance(state, t), do: %{state | open: t, last_tick: t}
+
+  # The half that closes at boundary `t` holds the open minute's events, so it
+  # is booked to that minute even when the clock jumped past later ones. Tests
+  # start synthetic time at their first tick, so before it the minute is t - 60.
+  defp closing(%{last_tick: nil}, t), do: t - 60
+  defp closing(state, _t), do: state.open
+
+  # A boundary past the next one: the clock jumped forward, and the minutes
+  # in between have no rows.
+  defp skipped?(%{last_tick: nil}, _t), do: false
+  defp skipped?(state, t), do: t > state.open + 60
 
   # A boundary at or before the last one handled: the timer fired early, or
   # the clock stepped back. Closing again would overwrite closed rows, so the
@@ -838,9 +859,13 @@ defmodule Lookback.Flusher do
     :ets.insert(state.meta, {:closed, minute})
     seen = for {_, %{events?: true, header: h}} <- series, into: state.seen, do: {h.id, minute}
 
+    # Daily work and migration reads follow the clock, which is past the
+    # minute closed after a forward jump.
+    now = max(minute, state.open - 60)
+
     %{state | series: Map.new(series), seen: seen, pending: nil, disabled: []}
-    |> check_migrations(minute)
-    |> daily(minute)
+    |> check_migrations(now)
+    |> daily(now)
     |> recount()
   end
 
