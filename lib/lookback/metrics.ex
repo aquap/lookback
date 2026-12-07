@@ -135,13 +135,29 @@ defmodule Lookback.Metrics do
     phoenix() ++ requests ++ Enum.flat_map(repos, &repo/1) ++ pool ++ vm()
   end
 
-  @doc "The list the running Lookback records, so LiveDashboard and Lookback share it."
+  @doc """
+  The list the running Lookback records, in kinds LiveDashboard's Metrics page
+  can draw: a distribution as a summary, and a counter as a sum of 1 per event.
+  """
   def metrics do
     case Lookback.config() do
       %{metrics: metrics} -> metrics
       nil -> default(nil)
     end
+    |> Enum.map(&for_dashboard/1)
   end
+
+  # LiveDashboard draws a distribution as a histogram with no time axis, and
+  # drops a counter's events when they carry no :count measurement.
+  defp for_dashboard(%Telemetry.Metrics.Distribution{} = metric),
+    do: struct(Telemetry.Metrics.Summary, Map.from_struct(metric))
+
+  defp for_dashboard(%Telemetry.Metrics.Counter{} = metric),
+    do: struct(Telemetry.Metrics.Sum, %{Map.from_struct(metric) | measurement: &one/1})
+
+  defp for_dashboard(metric), do: metric
+
+  defp one(_measurements), do: 1
 
   # Before Lookback starts (for example in the host's Telemetry init), the
   # calling process's application is the host app.
