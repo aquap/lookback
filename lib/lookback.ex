@@ -4,7 +4,7 @@ defmodule Lookback do
 
   Install in three steps:
 
-  1. Add `{:lookback, "~> 0.9"}` to `mix.exs`.
+  1. Add `{:lookback, "~> 0.9.2"}` to `mix.exs`.
   2. Add `Lookback` to the children of `MyAppWeb.Telemetry`.
   3. In the router's `live_dashboard` call, keep `metrics:` as it is and add
      `metrics_history: {Lookback, :metrics_history, []}` and
