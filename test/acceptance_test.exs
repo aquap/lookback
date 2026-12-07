@@ -55,7 +55,9 @@ defmodule Lookback.AcceptanceTest do
     assert_push_event view, "lookback:data", %{id: @chart, tier: @hour} = year
     assert %{cols: %{p99: p99}} = Enum.find(year.series, &(&1.label == "all"))
     assert length(p99) <= 1_000
-    assert Enum.max(Enum.reject(p99, &is_nil/1)) == 1_500.0
+    # The 1,500 ms peak reads 1.5 with the axis in seconds.
+    assert year.unit == "s"
+    assert Enum.max(Enum.reject(p99, &is_nil/1)) == 1.5
     assert [%{kind: :mark, label: "load test"}] = Enum.filter(year.markers, &(&1.kind == :mark))
 
     from = div(now - 10 * @day, @day) * @day

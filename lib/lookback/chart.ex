@@ -307,12 +307,15 @@ defmodule Lookback.Chart do
   # Telemetry.Metrics converts bytes in steps of 1000; they are shown in steps of 1024.
   @bytes %{byte: 1, kilobyte: 1_000, megabyte: 1_000_000}
   @byte_units ~w(B KB MB GB TB)
+  @seconds %{nanosecond: 1.0e-9, microsecond: 1.0e-6, millisecond: 1.0e-3, second: 1}
+  @time_units [{1, "s"}, {1.0e-3, "ms"}, {1.0e-6, "µs"}]
 
   @doc """
   Puts each value of a payload built with `round: false` in the unit its
   largest value reads best in, rounded, and that unit's name under `:unit`.
   Counter rates go per second, minute, hour or day, the first where the peak
-  reaches 1; bytes go to the largest of B to TB the peak reaches. One unit
+  reaches 1; bytes go to the largest of B to TB the peak reaches, and times to
+  the largest of µs, ms and s. One unit
   covers every series and the compared window, since they share an axis.
   """
   def scale(payload, unit) do
@@ -344,6 +347,15 @@ defmodule Lookback.Chart do
     bytes = @bytes[unit]
     i = Enum.find(4..0//-1, 0, &(peak * bytes >= 1024 ** &1))
     {bytes / 1024 ** i, Enum.at(@byte_units, i)}
+  end
+
+  def unit(_kind, unit, peak) when is_map_key(@seconds, unit) do
+    base = @seconds[unit]
+
+    case Enum.find(@time_units, &(peak * base >= elem(&1, 0))) do
+      {size, name} -> {base / size, name}
+      nil -> {1, unit_name(unit)}
+    end
   end
 
   def unit(_kind, unit, _peak), do: {1, unit_name(unit)}
