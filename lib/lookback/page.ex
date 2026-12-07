@@ -208,7 +208,7 @@ defmodule Lookback.Page do
 
     built =
       for metric <- metrics, (s = series.(metric)) != [], into: %{} do
-        opts = [total: Lookback.Metrics.share(metric) == :total] ++ reading
+        opts = [total: Lookback.Metrics.share(metric) == :total, round: false] ++ reading
         {metric.name, payload(socket, s, from, to, now, opts)}
       end
 
@@ -248,7 +248,10 @@ defmodule Lookback.Page do
             |> Chart.share(Lookback.Metrics.share(metric), counts)
             |> Chart.choose(socket.assigns.selected[id], socket.assigns.compare)
 
-          payload = Chart.measure(payload, Map.get(socket.assigns.measures, id, %{}))
+          payload =
+            payload
+            |> Chart.scale(metric.unit)
+            |> Chart.measure(Map.get(socket.assigns.measures, id, %{}))
 
           push_event(
             socket,
@@ -256,7 +259,6 @@ defmodule Lookback.Page do
             Map.merge(payload, %{
               id: id,
               ranked: ranked,
-              unit: unit(metric),
               markers: markers,
               copying: Enum.any?(series.(metric), &MapSet.member?(copying, &1.id)),
               empty: empty(payload, series.(metric))
@@ -383,7 +385,6 @@ defmodule Lookback.Page do
   end
 
   defp chart_id(metric), do: Enum.join(metric.name, "-")
-  defp unit(metric), do: to_string(metric.unit)
 
   @impl true
   def render(assigns) do
@@ -446,7 +447,6 @@ defmodule Lookback.Page do
           id={chart_id(metric)}
           phx-hook=".LookbackChart"
           phx-update="ignore"
-          data-unit={unit(metric)}
         >
         </div>
       </.card>

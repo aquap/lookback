@@ -52,10 +52,12 @@ defmodule Lookback.RecordingTest do
 
     assert_push_event view, "lookback:data", %{id: "phoenix-endpoint-stop-count"} = count
     rates = Map.new(count.series, fn s -> {s.label, Enum.reject(s.cols.rate, &is_nil/1)} end)
-    # Rates per second at 3 significant digits. The minute closed by the first
-    # tick was recorded before any request: zero, not a gap.
-    assert rates["2xx"] == [0.0 | List.duplicate(0.0667, 10)]
-    assert rates["5xx"] == [0.0 | List.duplicate(0.0167, 10)]
+    # Four and one a minute read per minute, not as 0.0667 and 0.0167 a second.
+    # The minute closed by the first tick was recorded before any request: zero,
+    # not a gap.
+    assert count.unit == "per minute"
+    assert rates["2xx"] == [0.0 | List.duplicate(4.0, 10)]
+    assert rates["5xx"] == [0.0 | List.duplicate(1.0, 10)]
 
     render_hook(view, "lookback:measure", %{
       "chart" => "phoenix-router_dispatch-stop-duration",
