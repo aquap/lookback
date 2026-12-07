@@ -64,10 +64,12 @@ defmodule Lookback.ZoneTest do
 
     stop_supervised!(Lookback)
     state = start(dir, nil)
-    assert [{_, _, 1}] = state.copy.jobs
+    recorded = Lookback.Series.id(Lookback.Series.recorded(), %{})
+    assert [{_, _, 1}] = Enum.reject(state.copy.jobs, &(elem(&1, 0) == recorded))
 
     capture_log(fn ->
-      send(Flusher.name(Lookback), :copy) && :sys.get_state(Flusher.name(Lookback))
+      for _ <- state.copy.jobs, do: send(Flusher.name(Lookback), :copy)
+      :sys.get_state(Flusher.name(Lookback))
     end)
 
     assert [%{offset: 0}] = Lookback.headers()

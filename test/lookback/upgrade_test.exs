@@ -8,6 +8,8 @@ defmodule Lookback.UpgradeTest do
   alias Lookback.Store.File, as: Store
 
   @moduletag :tmp_dir
+  # The series of minutes recorded, which every instance writes.
+  @recorded Lookback.Series.id(Lookback.Series.recorded(), %{})
 
   # A made-up version 0: the header bytes "LKBK", 0, then the attributes and
   # rows as one term.
@@ -138,7 +140,7 @@ defmodule Lookback.UpgradeTest do
              read(dir, new, 60, @now - 1_740, @now) |> Enum.filter(&elem(&1, 1))
 
     assert [{_, %{p99: 3.0}}] = read(dir, new, 600, @now - 1_200, @now - 600)
-    assert File.ls!(series_dir(dir)) == ["#{h.id}.lkb"]
+    assert series_dir(dir) |> File.ls!() |> List.delete("#{@recorded}.lkb") == ["#{h.id}.lkb"]
 
     # The same schedule at the next boot copies nothing.
     stop_supervised!(Lookback)
@@ -157,7 +159,7 @@ defmodule Lookback.UpgradeTest do
     capture_log(fn -> copy_all(state) end)
     [{_, new}] = :ets.lookup(state.meta, {:series, old.id})
     assert [{_, %{p99: 100.0}}] = read(dir, new, 600, @now - 1_200, @now - 600)
-    assert File.ls!(series_dir(dir)) == ["#{old.id}.lkb"]
+    assert series_dir(dir) |> File.ls!() |> List.delete("#{@recorded}.lkb") == ["#{old.id}.lkb"]
   end
 
   test "an older version goes through its converter", %{tmp_dir: dir} do

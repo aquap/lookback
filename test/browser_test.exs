@@ -173,6 +173,20 @@ defmodule Lookback.BrowserTest do
     # missing minutes or past the last value.
     assert lines["mean"] =~ ~r/^n*vnnnnvnnnnnnnnnvnnnnvn*$/
     assert lines["mean (no events)"] =~ ~r/^n*vuuuuvnnnnnnnnnvuuuuvn*$/
+
+    # Hovering says which: no samples while recording, or not recording.
+    joined = lines["mean (no events)"]
+    quiet = :binary.match(joined, "u") |> elem(0)
+    {down, _} = :binary.match(joined, "vnnnnnnnnnv")
+
+    {out, 0} =
+      System.cmd("node", [script, url, "test-op-duration"],
+        env: [{"HOVER", "#{quiet},#{down + 7}"}]
+      )
+
+    assert %{"hovered" => [q, d]} = Jason.decode!(out)
+    assert "no samples" in q["cells"]
+    assert d["heading"] =~ "not recording"
   end
 
   defp chart(query) do

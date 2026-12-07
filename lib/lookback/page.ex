@@ -199,10 +199,17 @@ defmodule Lookback.Page do
       for h <- Map.get(headers, Lookback.Series.name(metric), []), h.kind == kind, do: h
     end
 
+    closed = call(socket, Lookback, :closed, [socket.assigns.lookback])
+
+    reading = [
+      recorded: call(socket, Lookback, :recorded, [socket.assigns.lookback]),
+      closed_until: closed && closed + 60
+    ]
+
     built =
       for metric <- metrics, (s = series.(metric)) != [], into: %{} do
-        {metric.name,
-         payload(socket, s, from, to, now, total: Lookback.Metrics.share(metric) == :total)}
+        opts = [total: Lookback.Metrics.share(metric) == :total] ++ reading
+        {metric.name, payload(socket, s, from, to, now, opts)}
       end
 
     # Window counts per route of another metric, taken from its chart when it
@@ -211,8 +218,11 @@ defmodule Lookback.Page do
       case built[name] do
         nil ->
           case Map.get(headers, Enum.map(name, &Atom.to_string/1), []) do
-            [] -> %{series: []}
-            hs -> call(socket, Chart, :payload, [socket.assigns.config, hs, from, to, now])
+            [] ->
+              %{series: []}
+
+            hs ->
+              call(socket, Chart, :payload, [socket.assigns.config, hs, from, to, now, reading])
           end
 
         payload ->
@@ -313,12 +323,20 @@ defmodule Lookback.Page do
     end
   end
 
-  # A window with no values: says when recording of this metric started.
+  # A window with no values: no events while recording, or when recording of
+  # this metric started.
   defp empty(payload, headers) do
     values = for s <- payload.series, {_, col} <- s.cols, v <- col, v != nil, do: v
 
-    if values == [], do: %{since: headers |> Enum.map(& &1.created_at) |> Enum.min()}
+    cond do
+      values != [] -> nil
+      Enum.any?(payload.coverage) -> %{quiet: true}
+      true -> since(headers |> Enum.map(& &1.created_at) |> Enum.min(), payload.start)
+    end
   end
+
+  defp since(created, start) when created <= start, do: %{off: true}
+  defp since(created, _start), do: %{since: created}
 
   defp markers(socket, from, to, shown) do
     for {at, kind, data} <- call(socket, Lookback, :events, [from, to, socket.assigns.lookback]),

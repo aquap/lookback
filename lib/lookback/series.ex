@@ -13,6 +13,12 @@ defmodule Lookback.Series do
 
   def name(metric), do: Enum.map(metric.name, &Atom.to_string/1)
 
+  @doc """
+  A counter that never gets events. Lookback writes its row every minute like
+  any other series, so its rows are the minutes Lookback was recording.
+  """
+  def recorded, do: Metrics.counter("lookback.recorded.count")
+
   @doc "Histogram parameters `{min, gamma, buckets}` for distributions, else nil."
   def histogram(%Metrics.Distribution{} = metric) do
     opts = Keyword.get(metric.reporter_options, :lookback, [])

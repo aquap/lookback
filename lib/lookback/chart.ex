@@ -5,6 +5,8 @@ defmodule Lookback.Chart do
   # Each display bucket is sent as a low and a high value, so spikes and troughs
   # both survive; when a bucket holds one row it is sent as one point.
 
+  alias Lookback.Bucket
+
   @buckets 500
 
   @columns %{
@@ -41,33 +43,46 @@ defmodule Lookback.Chart do
         min(to, now + 86_400)
       )
 
+    window_from = from
+
     {from, width} =
       if days,
         do: {hd(days), 86_400 * ceil(width / 86_400)},
         else: {grid(from, first.offset, step, width), width}
 
     kind = first.kind
-    rows = for h <- headers, do: {h.tags, Lookback.store(config, :range, [h, step, from, to])}
+
+    {rows, recording, closed} =
+      read(
+        config,
+        headers,
+        step,
+        from,
+        to,
+        Keyword.put(opts, :closed_until, opts[:closed_until] || now)
+      )
 
     rows =
       if opts[:total] && length(rows) > 1,
         do: [{%{}, total(Enum.map(rows, &elem(&1, 1)))} | rows],
         else: rows
 
+    # Totals and coverage count the slots that start inside the window.
+    inside = fn rows -> for {t, row} <- rows, t >= window_from and t < to, do: {t, row} end
+    window = inside.(elem(hd(rows), 1))
+    closed_in = fn t -> max(0, min(t + step, closed) - t) end
+
     series =
       for {tags, rows} <- rows do
-        groups =
-          rows
-          |> group(days, from, width)
-          |> Enum.map(fn group -> for {_t, row} <- group, row, do: row end)
+        groups = for g <- group(rows, days, from, width), do: for({_t, row} <- g, row, do: row)
+        counted = for {_t, row} <- inside.(rows), row, do: row
 
         %{
           label: label(tags),
           tags: tags,
           cols: Map.new(columns(kind), &{&1, column(groups, kind, &1, width == step)}),
-          coverage: coverage(groups, step),
-          count: count(kind, groups),
-          sum: sum(kind, groups)
+          count: count(kind, counted),
+          sum: sum(kind, counted)
         }
       end
 
@@ -77,9 +92,81 @@ defmodule Lookback.Chart do
       step: if(width == step, do: step, else: div(width, 2)),
       kind: kind,
       columns: columns(kind),
-      series: series
+      series: series,
+      coverage: coverage(group(elem(hd(rows), 1), days, from, width), recording, closed_in),
+      # Time before the oldest kept rows counts as not recorded too.
+      expected: Enum.sum_by(window, &closed_in.(elem(&1, 0))) + max(0, from - window_from),
+      recorded: Enum.sum_by(window, fn {t, _} -> min(Map.get(recording, t, 0), closed_in.(t)) end)
     }
     |> then(&if(days, do: Map.put(&1, :starts, Enum.drop(days, -1)), else: &1))
+  end
+
+  @doc """
+  Rows of tier `step` for each of `headers` over `[from, to)`, as
+  `{tags, [{t, row | nil}]}`, with the seconds recorded per slot and the end
+  of the last closed minute. Every reader classifies a slot by this one rule:
+  a row is its value; no row while Lookback was recording is zero (a row
+  with count 0 and nil values); no row otherwise is `nil`, not recording.
+
+  Lookback was recording in a slot when its `lookback.recorded.count` series
+  (`opts[:recorded]`) has a row there, whose count is the seconds recorded.
+  For time before that series existed, any row of `headers` stands in.
+  """
+  def read(config, headers, step, from, to, opts) do
+    closed = opts[:closed_until] || System.os_time(:second)
+    read = &rows(config, &1, step, from, to, closed)
+    rows = for h <- headers, do: {h.tags, read.(h)}
+
+    own =
+      case opts[:recorded] do
+        %{tiers: tiers} = h -> if Enum.any?(tiers, &(&1.step == step)), do: read.(h), else: []
+        nil -> []
+      end
+
+    recording =
+      for {_tags, rows} <- rows, {t, row} <- rows, row, reduce: seconds(own) do
+        acc -> Map.put_new(acc, t, min(row.coverage * 60, step))
+      end
+
+    kind = hd(headers).kind
+    {for({tags, rows} <- rows, do: {tags, fill(rows, recording, kind)}), recording, closed}
+  end
+
+  defp seconds(rows), do: for({t, %{count: s}} <- rows, s > 0, into: %{}, do: {t, s})
+
+  defp fill(rows, recording, kind) do
+    for {t, row} <- rows do
+      case {row, recording[t]} do
+        {nil, nil} -> {t, nil}
+        {nil, s} -> {t, Map.put(Bucket.row(%Bucket{}, kind, nil, 0), :seconds, s)}
+        {row, s} -> {t, Map.put(row, :seconds, s)}
+      end
+    end
+  end
+
+  # A tier's newest bucket is written only when it closes: until then it is
+  # merged from the 1-minute rows of its closed minutes.
+  defp rows(config, header, step, from, to, closed) do
+    rows = Lookback.store(config, :range, [header, step, from, to])
+    [%{step: fine} | _] = header.tiers
+    open = Lookback.Header.start(header, step, closed)
+
+    with true <- step > fine and closed > open and open >= from and open < to,
+         row when row != nil <- merged(config, header, fine, open, closed) do
+      List.keyreplace(rows, open, 0, {open, row})
+    else
+      _ -> rows
+    end
+  end
+
+  defp merged(config, header, fine, from, to) do
+    agg =
+      for {_t, row} <- Lookback.store(config, :range, [header, fine, from, to]),
+          row,
+          reduce: nil,
+          do: (agg -> Bucket.merge(agg, Bucket.from_row(row, header.kind)))
+
+    agg && Bucket.row(agg, header.kind, nil, div(to - from, 60))
   end
 
   # Display buckets of whole days start at local midnight in the configured
@@ -94,7 +181,8 @@ defmodule Lookback.Chart do
   defp days(_config, _width, _step, _from, _to), do: nil
 
   # Display buckets of several rows start on the rows' grid.
-  defp grid(from, offset, step, width) do
+  @doc false
+  def grid(from, offset, step, width) do
     o = Integer.mod(offset, step)
     Integer.floor_div(from - o, width) * width + o
   end
@@ -139,7 +227,8 @@ defmodule Lookback.Chart do
   # Quantiles from too few samples are noise: a p99 needs 100, a p99.9 1,000.
   @min_samples %{p99: 100, p999: 1_000}
 
-  defp enough?(col, rows) do
+  @doc false
+  def enough?(col, rows) do
     case @min_samples[col] do
       nil -> true
       min -> Enum.sum_by(rows, &trunc(&1[:count] || 0)) >= min
@@ -161,40 +250,45 @@ defmodule Lookback.Chart do
           {t,
            %{
              count: Enum.sum_by(rows, & &1.count),
-             coverage: Enum.max_by(rows, & &1.coverage).coverage
+             seconds: Enum.max_by(rows, & &1.seconds).seconds
            }}
       end
     end)
   end
 
   # Samples in the window, or events for a counter.
-  defp count(kind, groups) when kind in [:distribution, :summary, :counter],
-    do: Enum.sum_by(groups, fn rows -> Enum.sum_by(rows, &trunc(&1[:count] || 0)) end)
+  defp count(kind, rows) when kind in [:distribution, :summary, :counter],
+    do: Enum.sum_by(rows, &trunc(&1[:count] || 0))
 
-  defp count(_kind, _groups), do: nil
+  defp count(_kind, _rows), do: nil
 
   # Total of the values in the window (mean x count), exact.
-  defp sum(kind, groups) when kind in [:distribution, :summary],
-    do: Enum.sum_by(groups, fn rows -> Enum.sum_by(rows, &(&1[:sum] || 0)) end)
+  defp sum(kind, rows) when kind in [:distribution, :summary],
+    do: Enum.sum_by(rows, &(&1[:sum] || 0))
 
-  defp sum(_kind, _groups), do: nil
+  defp sum(_kind, _rows), do: nil
 
-  # Covered fraction of each display bucket's rows, nil where it has none.
-  defp coverage(groups, step) do
-    for rows <- groups do
-      if rows != [],
-        do: Float.round(Enum.sum_by(rows, & &1.coverage) / (length(rows) * div(step, 60)), 2)
-    end
+  # Share of each display bucket's closed time that was recorded, nil where
+  # none was; buckets with no closed time yet are left off the end.
+  defp coverage(groups, recording, closed_in) do
+    groups
+    |> Enum.map(fn slots ->
+      {Enum.sum_by(slots, &closed_in.(elem(&1, 0))),
+       Enum.sum_by(slots, fn {t, _} -> min(Map.get(recording, t, 0), closed_in.(t)) end)}
+    end)
+    |> Enum.take_while(fn {span, _} -> span > 0 end)
+    |> Enum.map(fn {span, s} -> if s > 0, do: Float.round(s / span, 2) end)
   end
 
-  defp value(_kind, _col, nil), do: nil
-  defp value(:counter, :rate, %{count: c, coverage: cov}) when cov > 0, do: c / (cov * 60)
+  @doc false
+  def value(_kind, _col, nil), do: nil
+  def value(:counter, :rate, %{count: c, seconds: s}) when s > 0, do: c / s
 
-  defp value(kind, :mean, %{count: c, sum: s}) when kind in [:summary, :distribution] and c > 0,
+  def value(kind, :mean, %{count: c, sum: s}) when kind in [:summary, :distribution] and c > 0,
     do: s / c
 
-  defp value(_kind, col, _row) when col in [:rate, :mean], do: nil
-  defp value(_kind, col, row), do: Map.get(row, col)
+  def value(_kind, col, _row) when col in [:rate, :mean], do: nil
+  def value(_kind, col, row), do: Map.get(row, col)
 
   @doc false
   def round3(nil), do: nil

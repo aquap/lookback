@@ -11,6 +11,15 @@ defmodule Lookback.SecurityTest do
 
   @endpoint TestApp.Endpoint
   @moduletag :tmp_dir
+  # The series of minutes recorded, which every instance writes.
+  @recorded Lookback.Series.id(Lookback.Series.recorded(), %{})
+
+  defp series_files(dir) do
+    dir
+    |> Path.join("lookback/series/*.lkb")
+    |> Path.wildcard()
+    |> Enum.reject(&(Path.basename(&1, ".lkb") == @recorded))
+  end
 
   defp start(dir, metrics, opts \\ []) do
     start_supervised!(
@@ -56,7 +65,7 @@ defmodule Lookback.SecurityTest do
           do: event(%{t: v})
 
       files = Path.wildcard(Path.join(dir, "**"), match_dot: true) -- [Path.join(dir, "lookback")]
-      assert length(files) == 6
+      assert length(files) == 7
 
       for file <- files do
         assert Path.relative_to(file, dir) =~
@@ -151,7 +160,7 @@ defmodule Lookback.SecurityTest do
         end
       end)
 
-      assert length(Path.wildcard(Path.join(dir, "lookback/series/*.lkb"))) == 4
+      assert length(series_files(dir)) == 4
       start(dir, metrics, max_series_per_metric: 3)
       # A value stored by an earlier boot keeps its series.
       event(%{user: "1-2"})
@@ -179,7 +188,7 @@ defmodule Lookback.SecurityTest do
       event(%{user: "late"})
 
       assert labels() == [%{"user" => "early"}, %{"user" => "late"}, %{"user" => "other"}]
-      assert length(Path.wildcard(Path.join(dir, "lookback/series/*.lkb"))) == 3
+      assert length(series_files(dir)) == 3
     end
 
     test "last seen survives a restart in the file's mtime", %{tmp_dir: dir} do
@@ -192,7 +201,7 @@ defmodule Lookback.SecurityTest do
       Flusher.tick(Lookback, at: minute + 60)
       stop_supervised!(TestApp.Telemetry)
 
-      [file] = Path.wildcard(Path.join(dir, "lookback/series/*.lkb"))
+      [file] = series_files(dir)
       assert File.stat!(file, time: :posix).mtime == minute
 
       # Last seen 40 days ago, so the slot is free after the restart.
@@ -207,7 +216,7 @@ defmodule Lookback.SecurityTest do
       event(%{user: "gone"})
       stop_supervised!(TestApp.Telemetry)
 
-      [file] = Path.wildcard(Path.join(dir, "lookback/series/*.lkb"))
+      [file] = series_files(dir)
       <<"LKBK", 1::little-16, rest::binary>> = File.read!(file)
       newer = Path.join(Path.dirname(file), String.duplicate("a", 32) <> ".lkb")
       File.write!(newer, <<"LKBK", 2::little-16, rest::binary>>)

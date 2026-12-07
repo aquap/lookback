@@ -173,7 +173,7 @@ defmodule Lookback.DataLossTest do
     start(dir, metrics, tiers: [{60, 120}, {600, 145}])
     op.(1)
     Flusher.tick(Lookback, at: h0 + 360)
-    send(Flusher.name(Lookback), :copy)
+    for _ <- sync().copy.jobs, do: send(Flusher.name(Lookback), :copy)
     sync()
 
     for i <- 7..10 do
