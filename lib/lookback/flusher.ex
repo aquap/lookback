@@ -455,6 +455,11 @@ defmodule Lookback.Flusher do
     if repeat?(state, t) do
       {:noreply, state}
     else
+      late = System.os_time(:millisecond) - t * 1_000
+      if late > @grace, do: warn(state, :flusher_late, %{seconds: div(late, 1_000)})
+      # A minute still waiting for its close is closed before the flip, or the
+      # flip would reopen its half and its rows would land under a later minute.
+      state = with %{pending: {minute, half}} <- state, do: close(state, minute, half)
       half = flip(state)
       Process.send_after(self(), :close, @grace)
       {:noreply, %{advance(state, t) | pending: {t - 60, half}}}

@@ -17,6 +17,8 @@ defmodule Lookback.Warnings do
     handler_error: "the telemetry handler raised and the event was skipped",
     clock_step:
       "the wall clock moved backwards; events are added to the open minute until the clock passes the last closed one",
+    flusher_late:
+      "Lookback handled a minute boundary late, so events from the late seconds were counted in the minute before; the Flusher was blocked or the VM overloaded",
     no_os_mon: "host metrics need :os_mon in extra_applications",
     definition_changed:
       "a metric's definition changed; its old history is kept under the old definition",

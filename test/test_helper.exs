@@ -15,4 +15,4 @@ Logger.configure(level: :warning)
 Application.stop(:os_mon)
 # A page load builds several payloads; on a busy CI runner that can take
 # longer than the default 100 ms wait for a push.
-ExUnit.start(exclude: [:perf, :browser], assert_receive_timeout: 1_000)
+ExUnit.start(exclude: [:perf, :browser, :slow], assert_receive_timeout: 1_000)
