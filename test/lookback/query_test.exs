@@ -162,4 +162,30 @@ defmodule Lookback.QueryTest do
 
     assert_in_delta coverage, 0.5, 0.05
   end
+
+  describe "coverage of a window ending now counts only minutes that have closed" do
+    # An hour of 1-minute rows up to the last closed minute, less `gap`.
+    defp recent(gap) do
+      t = div(System.os_time(:second), 60) * 60
+      m = metric(@metric)
+
+      for r <- [(t - 3_600)..(t - 1_860)//60, (t - 1_800 + gap * 60)..(t - 60)//60],
+          r.first <= r.last,
+          do: History.write(Lookback, m, %{route: "/"}, 60, r, row(10, 50.0))
+
+      :ok = Lookback.Flusher.tick(Lookback, at: t)
+      {:ok, %{series: [%{coverage: coverage} | _]}} = Lookback.query(@metric, from: t - 3_600)
+      coverage
+    end
+
+    test "a healthy window reads 1.0", %{tmp_dir: dir} do
+      start(dir)
+      assert recent(0) == 1.0
+    end
+
+    test "a real gap still lowers it", %{tmp_dir: dir} do
+      start(dir)
+      assert recent(15) == 0.75
+    end
+  end
 end

@@ -47,6 +47,9 @@ defmodule Lookback.Chart do
         else: {grid(from, first.offset, step, width), width}
 
     kind = first.kind
+    # Rows are written once their minute closes: later time isn't missing yet.
+    cap = Lookback.Header.start(first, step, Keyword.get(opts, :closed_until, now))
+    expected = div(max(0, min(Lookback.Header.start(first, step, to + step - 1), cap) - from), 60)
     rows = for h <- headers, do: {h.tags, Lookback.store(config, :range, [h, step, from, to])}
 
     rows =
@@ -66,6 +69,7 @@ defmodule Lookback.Chart do
           tags: tags,
           cols: Map.new(columns(kind), &{&1, column(groups, kind, &1, width == step)}),
           coverage: coverage(groups, step),
+          minutes: minutes(rows, step, cap),
           count: count(kind, groups),
           sum: sum(kind, groups)
         }
@@ -77,7 +81,8 @@ defmodule Lookback.Chart do
       step: if(width == step, do: step, else: div(width, 2)),
       kind: kind,
       columns: columns(kind),
-      series: series
+      series: series,
+      expected: expected
     }
     |> then(&if(days, do: Map.put(&1, :starts, Enum.drop(days, -1)), else: &1))
   end
@@ -178,6 +183,10 @@ defmodule Lookback.Chart do
     do: Enum.sum_by(groups, fn rows -> Enum.sum_by(rows, &(&1[:sum] || 0)) end)
 
   defp sum(_kind, _groups), do: nil
+
+  # Minutes recorded in rows that end by `cap`.
+  defp minutes(rows, step, cap),
+    do: Enum.sum(for {t, row} <- rows, row, t + step <= cap, do: min(row.coverage, div(step, 60)))
 
   # Covered fraction of each display bucket's rows, nil where it has none.
   defp coverage(groups, step) do
