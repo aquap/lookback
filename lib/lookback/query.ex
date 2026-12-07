@@ -16,6 +16,8 @@ defmodule Lookback.Query do
     from = time(opts[:from], to - 3_600)
 
     with {:ok, config, headers, events} <- source(opts),
+         {recorded, headers} = recorded(headers),
+         config = Map.put(config, :recorded, recorded),
          {:ok, headers} <- pick(headers, metric, opts[:tags]),
          :ok <- compare_fits(headers, opts[:compare], to - from) do
       {:ok, result(metric, config, headers, events, from, to, now, opts)}
@@ -37,8 +39,13 @@ defmodule Lookback.Query do
         name = Keyword.get(opts, :name, Lookback)
 
         case Lookback.config(name) do
-          nil -> {:error, :not_running}
-          config -> {:ok, config, Lookback.headers(name), &Lookback.events(&1, &2, name)}
+          nil ->
+            {:error, :not_running}
+
+          config ->
+            {:ok, Map.put(config, :closed_until, closed_until(name)),
+             List.wrap(Lookback.recorded(name)) ++ Lookback.headers(name),
+             &Lookback.events(&1, &2, name)}
         end
 
       dir ->
@@ -47,6 +54,24 @@ defmodule Lookback.Query do
         log = Events.read(dir)
         events = fn from, to -> for {at, _, _} = e <- log, at >= from and at <= to, do: e end
         {:ok, %{store: {Store.File, nil}, dir: dir}, headers, events}
+    end
+  end
+
+  # The end of the last minute the Flusher wrote; nil (now) before the first.
+  defp closed_until(name) do
+    case Lookback.closed(name) do
+      nil -> nil
+      minute -> minute + 60
+    end
+  end
+
+  # The series of the minutes Lookback recorded, kept out of the metrics.
+  defp recorded(headers) do
+    name = Lookback.Series.name(Lookback.Series.recorded())
+
+    case Enum.split_with(headers, &(&1.name == name)) do
+      {[h | _], headers} -> {h, headers}
+      {[], headers} -> {nil, headers}
     end
   end
 
@@ -72,11 +97,13 @@ defmodule Lookback.Query do
     # A status-class counter gets an "all" series summing the classes, as on the page.
     total? = hd(headers).kind == :counter and Map.keys(hd(headers).tags) == ["status_class"]
 
+    chart = [total: total?, closed_until: config[:closed_until] || now, recorded: config.recorded]
+
     payload =
       case Map.get(@shifts, compare) do
-        nil -> Chart.payload(config, headers, from, to, now, total: total?)
-        :window -> Chart.compared(config, headers, from, to, now, to - from, total: total?)
-        shift -> Chart.compared(config, headers, from, to, now, shift, total: total?)
+        nil -> Chart.payload(config, headers, from, to, now, chart)
+        :window -> Chart.compared(config, headers, from, to, now, to - from, chart)
+        shift -> Chart.compared(config, headers, from, to, now, shift, chart)
       end
 
     col = Chart.rank_column(payload)
@@ -141,7 +168,9 @@ defmodule Lookback.Query do
          )}
       end)
 
-    coverage = Chart.mean_or_nil(s.coverage)
+    # Recorded minutes over the window's closed minutes: time while the app
+    # was down counts against it.
+    coverage = if payload.expected > 0, do: min(s.minutes / payload.expected, 1.0)
     base = %{measures: measures, coverage: coverage && Float.round(coverage, 2)}
 
     if payload.kind == :counter,

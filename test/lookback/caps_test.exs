@@ -50,7 +50,7 @@ defmodule Lookback.CapsTest do
 
     # Users 5 and 6 go straight to other without a call to the Flusher.
     series = :sys.get_state(Flusher.name(Lookback)).series
-    assert map_size(series) == 4
+    assert map_size(Map.delete(series, {:recorded, {}})) == 4
   end
 
   test "the per-metric cap can be set on the metric", %{tmp_dir: dir} do

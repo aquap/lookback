@@ -64,7 +64,7 @@ defmodule Lookback.Flusher do
       events: events,
       # Definition hashes of the current metrics: a stored series of the same
       # name with any other hash was written under an old definition.
-      hashes: MapSet.new(config.metrics, &Series.definition_hash/1),
+      hashes: MapSet.new([Series.recorded() | config.metrics], &Series.definition_hash/1),
       # Names stored under an old definition, and the active series the caps
       # count (overall and per definition hash), recounted each minute.
       stale: MapSet.new(),
@@ -316,6 +316,8 @@ defmodule Lookback.Flusher do
 
   defp open(state, log) do
     if state.no_os_mon, do: warn(state, :no_os_mon, %{})
+    spec = Recorder.spec(:recorded, Series.recorded())
+    {_, state} = create(state, {:recorded, {}}, spec, %{}, spec.scale)
 
     Enum.each(log, &insert_event(state, &1))
     app = state.config.otp_app

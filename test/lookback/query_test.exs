@@ -148,4 +148,90 @@ defmodule Lookback.QueryTest do
       {path, {stat.size, stat.mtime, File.regular?(path) && :erlang.md5(File.read!(path))}}
     end
   end
+
+  test "coverage counts time with no rows as uncovered, so a gap shows", %{tmp_dir: dir} do
+    start(dir)
+    now = div(System.os_time(:second), 600) * 600
+    m = metric(@metric)
+    # Recorded for the second day of a two-day window only, as if started then.
+    History.write(Lookback, m, %{route: "/"}, 600, (now - @day)..(now - 600), row(10, 50.0))
+    :sys.get_state(Lookback.Flusher.name(Lookback))
+
+    assert {:ok, %{series: [%{coverage: coverage} | _]}} =
+             Lookback.query(@metric, from: now - 2 * @day, to: now, points: 48)
+
+    assert_in_delta coverage, 0.5, 0.05
+  end
+
+  describe "coverage of a window ending now counts only minutes that have closed" do
+    # An hour of 1-minute rows up to the last closed minute, less `gap`.
+    defp recent(gap) do
+      t = div(System.os_time(:second), 60) * 60
+      m = metric(@metric)
+
+      for r <- [(t - 3_600)..(t - 1_860)//60, (t - 1_800 + gap * 60)..(t - 60)//60],
+          r.first <= r.last,
+          do: History.write(Lookback, m, %{route: "/"}, 60, r, row(10, 50.0))
+
+      :ok = Lookback.Flusher.tick(Lookback, at: t)
+      {:ok, %{series: [%{coverage: coverage} | _]}} = Lookback.query(@metric, from: t - 3_600)
+      coverage
+    end
+
+    test "a healthy window reads 1.0", %{tmp_dir: dir} do
+      start(dir)
+      assert recent(0) == 1.0
+    end
+
+    test "a real gap still lowers it", %{tmp_dir: dir} do
+      start(dir)
+      assert recent(15) == 0.75
+    end
+  end
+
+  describe "coverage of a series that first appears inside the window" do
+    # Lookback records the last `minutes` of an hour; the 5xx series has rows
+    # only for the last 10 minutes, as if the first 5xx came then.
+    defp late_5xx(minutes) do
+      t = div(System.os_time(:second), 60) * 60 - 120
+      for m <- (t - minutes * 60 + 60)..t//60, do: :ok = Lookback.Flusher.tick(Lookback, at: m)
+      name = "phoenix.endpoint.stop.count"
+      rows = fn _ -> %{count: 1} end
+      History.write(Lookback, metric(name), %{status_class: "5xx"}, 60, (t - 600)..(t - 60), rows)
+      {:ok, %{series: series}} = Lookback.query(name, from: t - 3_600, to: t)
+      Map.new(series, &{&1.label, &1.coverage})
+    end
+
+    test "reads 1.0 when Lookback recorded the whole window", %{tmp_dir: dir} do
+      start(dir)
+      assert %{"5xx" => 1.0} = late_5xx(60)
+    end
+
+    test "reads what Lookback recorded when it started inside the window", %{tmp_dir: dir} do
+      start(dir)
+      assert %{"5xx" => 0.17} = late_5xx(10)
+    end
+  end
+
+  test "time before the oldest kept rows counts against coverage on a long window",
+       %{tmp_dir: dir} do
+    start(dir)
+    t = div(System.os_time(:second), 3_600) * 3_600
+
+    History.write(
+      Lookback,
+      metric(@metric),
+      %{route: "/"},
+      3_600,
+      (t - 30 * @day)..(t - 3_600),
+      row(10, 50.0)
+    )
+
+    :sys.get_state(Lookback.Flusher.name(Lookback))
+
+    assert {:ok, %{series: [%{coverage: coverage}]}} =
+             Lookback.query(@metric, from: t - 500 * @day, to: t)
+
+    assert_in_delta coverage, 30 / 500, 0.005
+  end
 end

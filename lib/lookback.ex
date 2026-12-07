@@ -66,6 +66,9 @@ defmodule Lookback do
     Supervisor.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
   end
 
+  # The series of minutes recorded, kept out of the metrics' headers.
+  @recorded Lookback.Series.name(Lookback.Series.recorded())
+
   # Every option and its default; nil where the default is worked out at start.
   @options [
     name: __MODULE__,
@@ -247,7 +250,11 @@ defmodule Lookback do
                      label: "release 0.1.0 3f9e2c1", data: %{...}}, ...]}}
 
   Per series, `count` and `sum` are exact totals for the window; counters
-  give `total` instead. Per measure, `mean` is the mean of the values the
+  give `total` instead. `coverage` is the share of the window's closed
+  minutes that Lookback recorded, from 0 to 1: time while the app was down,
+  or older than the oldest kept rows, counts against it; time before a
+  series' first event does not, and neither does the minute still open.
+  Per measure, `mean` is the mean of the values the
   page draws (the basis of its "vs" column), `peak` the largest and
   `latest` the last. `change` is the relative change of the kind's default
   measure (p99 for distributions, the total for counters) against the
@@ -354,8 +361,15 @@ defmodule Lookback do
 
   @doc false
   def headers(name \\ __MODULE__) do
-    :ets.select(table(name), [{{{:series, :_}, :"$1"}, [], [:"$1"]}])
+    for h <- :ets.select(table(name), [{{{:series, :_}, :"$1"}, [], [:"$1"]}]),
+        h.name != @recorded,
+        do: h
   end
+
+  @doc false
+  # The header of the series of minutes Lookback recorded, if it has one.
+  def recorded(name \\ __MODULE__),
+    do: lookup(name, {:series, Lookback.Series.id(Lookback.Series.recorded(), %{})})
 
   defp lookup(name, key) do
     case :ets.lookup(table(name), key) do

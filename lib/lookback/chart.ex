@@ -41,13 +41,31 @@ defmodule Lookback.Chart do
         min(to, now + 86_400)
       )
 
+    window_from = from
+
     {from, width} =
       if days,
         do: {hd(days), 86_400 * ceil(width / 86_400)},
         else: {grid(from, first.offset, step, width), width}
 
     kind = first.kind
-    rows = for h <- headers, do: {h.tags, Lookback.store(config, :range, [h, step, from, to])}
+    # Rows are written once their minute closes: later time isn't missing yet.
+    cap = Lookback.Header.start(first, step, Keyword.get(opts, :closed_until, now))
+    last = min(Lookback.Header.start(first, step, to + step - 1), cap)
+    # Time before the oldest kept rows counts too, though day buckets start there.
+    expected = div(max(0, last - min(from, window_from)), 60)
+    range = &Lookback.store(config, :range, [&1, step, from, to])
+    rows = for h <- headers, do: {h.tags, range.(h)}
+
+    # A series has no rows before its first event, though Lookback was recording.
+    recorded =
+      case opts[:recorded] do
+        %{tiers: tiers} = h ->
+          if Enum.any?(tiers, &(&1.step == step)), do: minutes(range.(h), step, cap), else: 0
+
+        nil ->
+          0
+      end
 
     rows =
       if opts[:total] && length(rows) > 1,
@@ -66,6 +84,7 @@ defmodule Lookback.Chart do
           tags: tags,
           cols: Map.new(columns(kind), &{&1, column(groups, kind, &1, width == step)}),
           coverage: coverage(groups, step),
+          minutes: max(minutes(rows, step, cap), recorded),
           count: count(kind, groups),
           sum: sum(kind, groups)
         }
@@ -77,7 +96,8 @@ defmodule Lookback.Chart do
       step: if(width == step, do: step, else: div(width, 2)),
       kind: kind,
       columns: columns(kind),
-      series: series
+      series: series,
+      expected: expected
     }
     |> then(&if(days, do: Map.put(&1, :starts, Enum.drop(days, -1)), else: &1))
   end
@@ -178,6 +198,10 @@ defmodule Lookback.Chart do
     do: Enum.sum_by(groups, fn rows -> Enum.sum_by(rows, &(&1[:sum] || 0)) end)
 
   defp sum(_kind, _groups), do: nil
+
+  # Minutes recorded in rows that end by `cap`.
+  defp minutes(rows, step, cap),
+    do: Enum.sum(for {t, row} <- rows, row, t + step <= cap, do: min(row.coverage, div(step, 60)))
 
   # Covered fraction of each display bucket's rows, nil where it has none.
   defp coverage(groups, step) do
