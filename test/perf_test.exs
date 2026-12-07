@@ -153,6 +153,9 @@ defmodule Lookback.PerfTest do
     pid = Process.whereis(Flusher.name(Lookback))
     :erlang.garbage_collect(pid)
     :erlang.garbage_collect()
+    # On OTP 28, memory freed by these collections is still counted straight
+    # after them (about 4 MB here) and gone 100 ms later.
+    Process.sleep(200)
     mb = (:erlang.memory(:total) - before) / 1_048_576
     report(:memory_mb, mb, budget(:memory_mb, 12))
   end
