@@ -198,6 +198,10 @@ defmodule Lookback.BrowserTest do
     assert result["tip"] =~ "release 1.2.0"
     # The table's checkboxes line up with the plot's left edge.
     assert abs(result["align"]) < 1
+    # While hovering, the line above the table names the time of the bold values,
+    # and an empty one reads "–".
+    assert Enum.any?(result["notes"], &(&1 =~ "bold values at"))
+    refute "no samples" in result["bold"]
   end
 
   test "a line joins across minutes with no events and breaks where rows are missing" do
@@ -249,7 +253,9 @@ defmodule Lookback.BrowserTest do
       )
 
     assert %{"hovered" => [q, d]} = Jason.decode!(out)
-    assert "no samples" in q["cells"]
+    assert q["heading"] =~ "no samples"
+    refute "no samples" in q["cells"]
+    assert "–" in q["cells"]
     assert d["heading"] =~ "not recording"
   end
 
