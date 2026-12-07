@@ -75,10 +75,7 @@ defmodule Lookback.AcceptanceTest do
     # Two minutes back: a row stamped with the current second would fall
     # outside a window that ends now.
     minute = div(System.os_time(:second), 60) * 60 - 120
-    # Opens `minute`; the first request registers the series, the second is recorded.
     Lookback.Flusher.tick(Lookback, at: minute)
-    get(build_conn(), path)
-    :sys.get_state(Lookback.Flusher.name(Lookback))
     get(build_conn(), path)
 
     {:ok, view, _html} = live(build_conn(), path)

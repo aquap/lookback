@@ -151,9 +151,6 @@ defmodule Lookback.FlusherTest do
        metrics: @metrics}
     )
 
-    # Its first event registers the series again and is dropped.
-    op.(1)
-    :sys.get_state(Flusher.name(Lookback))
     for i <- 31..60, do: op.(2) && Flusher.tick(Lookback, at: h0 + i * 60)
 
     assert [{_, %{count: 123, coverage: 60}}] = Store.range(dir, summary, 3_600, h0, h0 + 3_600)

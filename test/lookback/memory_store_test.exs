@@ -17,8 +17,6 @@ defmodule Lookback.MemoryStoreTest do
     # outside a window that ends now.
     minute = div(System.os_time(:second), 60) * 60 - 120
     Lookback.Flusher.tick(Lookback, at: minute)
-    :telemetry.execute([:test, :op], %{duration: 1})
-    :sys.get_state(Lookback.Flusher.name(Lookback))
     :telemetry.execute([:test, :op], %{duration: 3})
     Lookback.Flusher.tick(Lookback, at: minute + 60)
 

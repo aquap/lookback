@@ -206,19 +206,45 @@ defmodule Lookback.Recorder do
   # A key that is not registered. Its cleaned form may be: a long, invalid or
   # unrouted value shares the key of what it is recorded as. A group whose
   # metrics are all at their cap folds new keys into "other". Neither calls
-  # the Flusher.
+  # the Flusher. Otherwise the Flusher registers the key and records the
+  # event's values, so no event is lost while a series is being created.
   defp miss(gid, tuple, [spec | _], ops, m, md, p, config) do
     router = router(spec, md)
     known = normalise(spec, tuple, router)
 
     case (known != tuple && series(config, {gid, known})) || series(config, {:full, gid}) do
       nil ->
+        values =
+          Enum.map(ops, fn {_, keep, get, _, _} ->
+            if keep == nil or keep?(keep, md, m), do: get(get, m, md)
+          end)
+
         scales = Enum.map(ops, fn {_, _, get, _, _} -> scale(get(get, m, md)) end)
-        GenServer.cast(config.flusher, {:register, gid, tuple, scales, router})
+        GenServer.cast(config.flusher, {:register, gid, tuple, scales, router, values})
 
       entries ->
         rec(ops, 0, entries, m, md, p, config.last)
     end
+  end
+
+  @doc """
+  Records values taken from one event (one per op, nil when the metric skips
+  the event) into a key's series. The Flusher calls it for events that
+  arrived before their key was registered.
+  """
+  def record(ops, entries, values, p, last) do
+    ops
+    |> Enum.zip(values)
+    |> Enum.with_index()
+    |> Enum.each(fn
+      {{_op, nil}, _i} ->
+        :ok
+
+      {{{kind, _, _, half, hist}, v}, i} ->
+        {refs, all} = elem(entries, i)
+        put(kind, refs, v, p * half, p * 2, hist, last)
+        if all, do: put(kind, all, v, p * half, p * 2, hist, last)
+    end)
   end
 
   defp series(config, key), do: :persistent_term.get({__MODULE__, config.series, key}, nil)

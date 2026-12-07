@@ -397,21 +397,39 @@ defmodule Lookback.Flusher do
     {:noreply, state}
   end
 
-  def handle_cast({:register, gid, raw, scales, router}, state) do
-    {_event, _tags, _tv, [spec | _]} = state.groups[gid]
+  # The first event of a key since boot, or one that arrived before its key
+  # was registered: registers the key if needed, then records the event.
+  def handle_cast({:register, gid, raw, scales, router, values}, state) do
+    {_event, _tags, _tv, [spec | _] = specs} = state.groups[gid]
     cleaned = Recorder.normalise(spec, raw, nil)
     tuple = Recorder.normalise(spec, raw, router)
 
-    if :ets.member(state.series_table, {gid, tuple}) or
-         :ets.member(state.series_table, {:full, gid}) do
-      {:noreply, state}
-    else
-      if tuple != cleaned,
-        do:
-          warn(state, :unknown_route, %{route: hd(Tuple.to_list(cleaned) -- Tuple.to_list(tuple))})
+    state =
+      if :ets.member(state.series_table, {gid, tuple}) or
+           :ets.member(state.series_table, {:full, gid}) do
+        state
+      else
+        if tuple != cleaned,
+          do:
+            warn(state, :unknown_route, %{
+              route: hd(Tuple.to_list(cleaned) -- Tuple.to_list(tuple))
+            })
 
-      {:noreply, register(state, gid, tuple, scales)}
+        register(state, gid, tuple, scales)
+      end
+
+    entries =
+      :persistent_term.get({Recorder, state.series_table, {gid, tuple}}, nil) ||
+        :persistent_term.get({Recorder, state.series_table, {:full, gid}})
+
+    try do
+      parity = :atomics.get(state.parity, 1)
+      Recorder.record(Recorder.ops(specs), entries, values, parity, state.last)
+    catch
+      kind, reason -> warn(state, :handler_error, %{error: Exception.format_banner(kind, reason)})
     end
+
+    {:noreply, state}
   end
 
   @impl true

@@ -29,8 +29,6 @@ defmodule Lookback.CrashTest do
 
     minute = div(System.os_time(:second), 60) * 60 - 600
     call.(Lookback.Flusher, :tick, [Lookback, [at: minute]])
-    call.(:telemetry, :execute, [[:test, :op], %{duration: 1}, %{}])
-    call.(:sys, :get_state, [Lookback.Flusher.name(Lookback)])
 
     for i <- 1..3 do
       call.(:telemetry, :execute, [[:test, :op], %{duration: i}, %{}])
@@ -53,8 +51,6 @@ defmodule Lookback.CrashTest do
     assert [{_, %{sum: 1.0}}, {_, %{sum: 2.0}}, {_, %{sum: 3.0}}, {_, nil}] = rows
 
     Lookback.Flusher.tick(Lookback, at: minute + 300)
-    :telemetry.execute([:test, :op], %{duration: 1}, %{})
-    :sys.get_state(flusher)
     :telemetry.execute([:test, :op], %{duration: 5}, %{})
     Lookback.Flusher.tick(Lookback, at: minute + 360)
 

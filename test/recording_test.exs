@@ -28,9 +28,6 @@ defmodule Lookback.RecordingTest do
 
   test "requests recorded through telemetry appear on the page once their minute closes" do
     t0 = div(System.os_time(:second), 60) * 60 - 30 * 60
-
-    # The first event of a new series registers it and is dropped.
-    request(1, 200)
     Flusher.tick(Lookback, at: t0)
 
     for i <- 1..10 do
@@ -55,10 +52,9 @@ defmodule Lookback.RecordingTest do
 
     assert_push_event view, "lookback:data", %{id: "phoenix-endpoint-stop-count"} = count
     rates = Map.new(count.series, fn s -> {s.label, Enum.reject(s.cols.rate, &is_nil/1)} end)
-    # Rates per second at 3 significant digits. Each series' first event only
-    # registers it, so its first minute has a count of 0.
-    assert rates["2xx"] == [0.0 | List.duplicate(0.0667, 10)]
-    assert rates["5xx"] == [0.0 | List.duplicate(0.0167, 9)]
+    # Rates per second at 3 significant digits.
+    assert rates["2xx"] == List.duplicate(0.0667, 10)
+    assert rates["5xx"] == List.duplicate(0.0167, 10)
 
     render_hook(view, "lookback:measure", %{
       "chart" => "phoenix-router_dispatch-stop-duration",
@@ -81,7 +77,6 @@ defmodule Lookback.RecordingTest do
 
   test "LiveDashboard's Metrics page opens with the last hour" do
     t0 = div(System.os_time(:second), 60) * 60 - 10 * 60
-    request(1, 200)
     Flusher.tick(Lookback, at: t0)
 
     for i <- 1..3 do
@@ -95,7 +90,7 @@ defmodule Lookback.RecordingTest do
     assert time == t0 * 1_000_000
     assert abs(p50 - 20) / 20 <= 0.05
 
-    assert Enum.map(Lookback.metrics_history(count), & &1.measurement) == [0.0, 3.0, 3.0, 3.0]
+    assert Enum.map(Lookback.metrics_history(count), & &1.measurement) == [3, 3, 3]
 
     {:ok, view, _html} = live(build_conn(), "/dashboard/metrics?nav=phoenix")
     # LiveDashboard renders each seeded point as a span carrying its label.
@@ -104,17 +99,8 @@ defmodule Lookback.RecordingTest do
 
   test "raised errors count by the status the client received" do
     t0 = div(System.os_time(:second), 60) * 60 - 10 * 60
-    # One request per series registers it; those first events are dropped.
-    hit = fn kind -> fail(kind) end
-    # Registration is a cast, so wait for each before the next request.
-    for kind <- ~w(ok raise missing sent) do
-      hit.(kind)
-      :sys.get_state(Flusher.name(Lookback))
-    end
-
     Flusher.tick(Lookback, at: t0)
-
-    Enum.each(~w(ok ok raise missing missing sent throw), hit)
+    Enum.each(~w(ok ok raise missing missing sent throw), &fail/1)
     Flusher.tick(Lookback, at: t0 + 60)
 
     [_, count, exceptions | _] = Lookback.Metrics.default()
@@ -128,31 +114,32 @@ defmodule Lookback.RecordingTest do
 
     {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=1h")
 
-    # Counted in the window: 2xx 2, 4xx 2, 5xx 3 (the first minute's sent 500
-    # counts; each class's first event only registered it). "all" sums them.
+    # Counted in the window: 2xx 2, 4xx 2, 5xx 2 (the raise and the sent 500).
+    # "all" sums them.
     assert_push_event view, "lookback:data", %{id: "phoenix-endpoint-stop-count"} = status
-    assert status.total == 7
+    assert status.total == 6
     shares = Map.new(status.series, &{&1.label, {&1.count, &1.share}})
-    assert %{"all" => {7, nil}, "2xx" => {2, s2}, "5xx" => {3, s5}} = shares
-    assert_in_delta s2, 2 / 7, 1.0e-9
-    assert_in_delta s5, 3 / 7, 1.0e-9
+    assert %{"all" => {6, nil}, "2xx" => {2, s2}, "5xx" => {2, s5}} = shares
+    assert_in_delta s2, 2 / 6, 1.0e-9
+    assert_in_delta s5, 2 / 6, 1.0e-9
 
-    # The route's requests: 4 completed (latency count) plus 4 exceptions.
+    # The route's requests: 3 completed (latency count) plus 4 exceptions.
     assert_push_event view,
                       "lookback:data",
                       %{id: "phoenix-router_dispatch-exception-count"} = exc
 
-    # The route's 5xx share: 2 raised 5xx plus 1 sent 500, over 8 requests,
+    # The route's 5xx share: 2 raised 5xx plus 1 sent 500, over 7 requests,
     # on the 5xx row only; the sent 5xx chart shows the same share.
     assert exc.share_label == "5xx share"
     shares = Map.new(exc.series, &{&1.label, &1.share})
-    assert %{"/fail/:kind 5xx" => 0.375, "/fail/:kind 4xx" => nil} = shares
+    assert %{"/fail/:kind 5xx" => s, "/fail/:kind 4xx" => nil} = shares
+    assert_in_delta s, 3 / 7, 1.0e-9
 
     assert_push_event view,
                       "lookback:data",
                       %{id: "phoenix-router_dispatch-sent_5xx-count"} = sent
 
-    assert [%{label: "/fail/:kind", count: 1, share: 0.375}] = sent.series
+    assert [%{label: "/fail/:kind", count: 1, share: ^s}] = sent.series
   end
 
   test "queries and database time per request, including queries in tasks, by route", %{
@@ -169,8 +156,6 @@ defmodule Lookback.RecordingTest do
     )
 
     t0 = div(System.os_time(:second), 60) * 60 - 10 * 60
-    fail("queries")
-    :sys.get_state(Flusher.name(Lookback))
     Flusher.tick(Lookback, at: t0)
     for _ <- 1..3, do: fail("queries")
     Flusher.tick(Lookback, at: t0 + 60)
@@ -181,8 +166,7 @@ defmodule Lookback.RecordingTest do
     assert [%{measurement: ms}] = Lookback.metrics_history(db_time)
     assert_in_delta ms, 10, 10 * 0.05
 
-    # Each distribution also records the untagged "all" series: the three
-    # requests of the second minute (the first only registered the series).
+    # Each distribution also records the untagged "all" series.
     for name <- ~w(phoenix.request.queries phoenix.request.db_time) do
       {:ok, result} = Lookback.query(name, from: t0, to: t0 + 120)
       counts = Map.new(result.series, &{&1.label, &1.count})
@@ -212,8 +196,6 @@ defmodule Lookback.RecordingTest do
     )
 
     t0 = div(System.os_time(:second), 60) * 60 - 10 * 60
-    :telemetry.execute([:vm, :memory], %{total: 2_048_000})
-    :sys.get_state(Flusher.name(Lookback))
     Flusher.tick(Lookback, at: t0)
     :telemetry.execute([:vm, :memory], %{total: 4_096_000})
     Flusher.tick(Lookback, at: t0 + 60)

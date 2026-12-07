@@ -115,7 +115,7 @@ defmodule Lookback.PerfTest do
   end
 
   # A burst of new tag values: each route needs a header and a file for each
-  # of two metrics. Events of a key are dropped until it is registered.
+  # of two metrics.
   test "registration of 1,000 new routes", %{tmp_dir: dir} do
     start(dir, [
       distribution("perf.route.duration", tags: [:route]),
