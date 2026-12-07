@@ -8,7 +8,6 @@ defmodule Lookback.Query do
 
   @shifts %{previous: :window, week: 7 * 86_400, year: 364 * 86_400}
   @markers [:deploy, :restart, :migration, :mark]
-  @min_samples %{p99: 100, p999: 1_000}
 
   def run(metric, opts) do
     now = System.os_time(:second)
@@ -124,7 +123,7 @@ defmodule Lookback.Query do
           change: s.change,
           compare:
             old[s.label] && window(payload, old[s.label], paired?) |> Map.drop([:coverage]),
-          points: points(config, by_label[s.label], payload, from, to, opts)
+          points: points(config, by_label[s.label], payload, from, to, chart, opts)
         })
         |> then(&if(compare, do: &1, else: Map.delete(&1, :compare)))
       end)
@@ -168,9 +167,8 @@ defmodule Lookback.Query do
          )}
       end)
 
-    # Recorded minutes over the window's closed minutes: time while the app
-    # was down counts against it.
-    coverage = if payload.expected > 0, do: min(s.minutes / payload.expected, 1.0)
+    # Seconds recorded over the window's closed seconds.
+    coverage = if payload.expected > 0, do: min(payload.recorded / payload.expected, 1.0)
     base = %{measures: measures, coverage: coverage && Float.round(coverage, 2)}
 
     if payload.kind == :counter,
@@ -178,25 +176,28 @@ defmodule Lookback.Query do
       else: Map.merge(base, %{count: s.count, sum: s.sum})
   end
 
-  # `:points` buckets per series: per measure the largest row value in the
-  # bucket (a mean of quantiles hides spikes), and the summed count.
-  defp points(config, headers, payload, from, to, opts) do
+  # `:points` buckets per series, on the chart's grid: per measure the largest
+  # row value in the bucket (a mean of quantiles hides spikes), and the summed
+  # count; nil where Lookback was not recording.
+  defp points(config, headers, payload, from, to, chart, opts) do
     step = payload.tier
     width = step * max(1, ceil((to - from) / step / Keyword.get(opts, :points, 60)))
-    start = div(from, width) * width
+    start = Chart.grid(from, hd(headers).offset, step, width)
     fields = Chart.columns(payload.kind)
+    {rows, _, _} = Chart.read(config, headers, step, start, to, chart)
 
-    headers
-    |> Enum.flat_map(&Lookback.store(config, :range, [&1, step, start, to]))
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    rows
+    |> Enum.flat_map(&elem(&1, 1))
+    |> Enum.group_by(fn {t, _} -> start + div(t - start, width) * width end, &elem(&1, 1))
     |> Enum.sort()
-    |> Enum.flat_map(fn {t, rows} -> for r <- rows, do: {t, r} end)
-    |> Enum.chunk_by(fn {t, _} -> div(t - start, width) end)
-    |> Enum.map(fn [{t, _} | _] = group ->
-      rows = for {_, row} <- group, row, do: row
-      count = Enum.sum_by(rows, &trunc(&1[:count] || 0))
-      bucket = div(t - start, width) * width + start
-      {DateTime.from_unix!(bucket), point(payload.kind, fields, rows, count)}
+    |> Enum.map(fn {bucket, rows} ->
+      point =
+        case for(row <- rows, row, do: row) do
+          [] -> nil
+          rows -> point(payload.kind, fields, rows, Enum.sum_by(rows, &trunc(&1[:count] || 0)))
+        end
+
+      {DateTime.from_unix!(bucket), point}
     end)
   end
 
@@ -205,19 +206,16 @@ defmodule Lookback.Query do
   defp point(kind, fields, rows, count) do
     values =
       for f <- fields, into: %{} do
-        enough? = count >= Map.get(@min_samples, f, 0)
-        vs = if enough?, do: for(r <- rows, v = value(kind, f, r), do: v), else: []
+        vs =
+          if Chart.enough?(f, rows),
+            do: for(r <- rows, v = Chart.value(kind, f, r), do: v),
+            else: []
+
         {f, if(vs != [], do: Chart.round3(Enum.max(vs)))}
       end
 
     if kind in [:distribution, :summary], do: Map.put(values, :count, count), else: values
   end
-
-  defp value(kind, :mean, %{count: c, sum: s}) when kind in [:distribution, :summary] and c > 0,
-    do: s / c
-
-  defp value(_kind, :mean, _row), do: nil
-  defp value(_kind, f, row), do: Map.get(row, f)
 
   defp label(tags) when tags == %{}, do: "all"
   defp label(tags), do: tags |> Enum.sort() |> Enum.map_join(" ", fn {_k, v} -> v end)

@@ -98,7 +98,12 @@ defmodule Lookback.Flusher do
       migrations_at: nil,
       # Series files of another version or layout still to copy, and the pause
       # between two copies.
-      copy: %{jobs: [], pause: 1_000, count: 0, started: nil}
+      copy: %{jobs: [], pause: 1_000, count: 0, started: nil},
+      # When this instance started, for the seconds recorded in its first minute.
+      booted: System.os_time(:second),
+      # Series whose rows stand in for the recorded counter's history, with
+      # the seconds found so far: rebuilt once, when that counter is new.
+      backfill: nil
     }
 
     if config.ticker?, do: schedule_boundary()
@@ -317,7 +322,11 @@ defmodule Lookback.Flusher do
   defp open(state, log) do
     if state.no_os_mon, do: warn(state, :no_os_mon, %{})
     spec = Recorder.spec(:recorded, Series.recorded())
+    new? = :ets.lookup(state.meta, {:series, Series.id(Series.recorded(), %{})}) == []
+    others = for {{:series, _}, h} <- :ets.tab2list(state.meta), do: h
     {_, state} = create(state, {:recorded, {}}, spec, %{}, spec.scale)
+    state = if new? and others != [], do: %{state | backfill: {others, %{}}}, else: state
+    if state.backfill && state.copy.jobs == [], do: send(self(), :backfill)
 
     Enum.each(log, &insert_event(state, &1))
     app = state.config.otp_app
@@ -521,6 +530,7 @@ defmodule Lookback.Flusher do
       rest == [] ->
         seconds = div(System.monotonic_time(:millisecond) - copy.started, 1_000)
         Logger.info("Lookback copied older history of #{copy.count} series in #{seconds} s")
+        if state.backfill, do: send(self(), :backfill)
 
       config.ticker? ->
         Process.send_after(self(), :copy, copy.pause)
@@ -533,6 +543,38 @@ defmodule Lookback.Flusher do
   end
 
   def handle_info(:copy, state), do: {:noreply, state}
+
+  # One series per message: the slots where it has rows were recorded. When
+  # all are read, the recorded counter gets those slots from before this boot.
+  def handle_info(:backfill, %{backfill: {[h | rest], acc}} = state) do
+    acc =
+      for %{step: step, length: length} <- h.tiers,
+          {t, row} <-
+            store(state.config, :range, [h, step, state.booted - step * length, state.booted]),
+          row,
+          reduce: acc,
+          do: (acc -> Map.update(acc, {step, t}, row.coverage * 60, &max(&1, row.coverage * 60)))
+
+    send(self(), :backfill)
+    {:noreply, %{state | backfill: {rest, acc}}}
+  end
+
+  def handle_info(:backfill, %{backfill: {[], acc}, series: %{{:recorded, {}} => entry}} = state) do
+    steps = MapSet.new(entry.header.tiers, & &1.step)
+
+    rows =
+      for {{step, t}, s} <- acc,
+          step in steps,
+          t + step <= Header.start(entry.header, step, state.booted),
+          do: {entry.header, step, t, %{count: min(s, step), coverage: div(min(s, step), 60)}}
+
+    store(state.config, :put, [rows])
+    # Its open coarse buckets started without those rows: rebuild them at the next close.
+    series = Map.put(state.series, {:recorded, {}}, %{entry | aggs: nil})
+    {:noreply, %{state | backfill: nil, series: series}}
+  end
+
+  def handle_info(:backfill, state), do: {:noreply, state}
 
   def handle_info({:handler_error, kind, reason}, state) do
     warn(state, :handler_error, %{error: Exception.format_banner(kind, reason)})
@@ -849,6 +891,11 @@ defmodule Lookback.Flusher do
     last = last_value(state, entry)
     bucket = Bucket.take(spec, entry.refs, half, last)
 
+    bucket =
+      if spec.index == :recorded,
+        do: %{bucket | count: seconds(state, minute, final?)},
+        else: bucket
+
     if clamped?(bucket, header.histogram),
       do: warn(state, :value_clamped, %{metric: Enum.join(header.name, ".")})
 
@@ -880,6 +927,14 @@ defmodule Lookback.Flusher do
     {rows, %{entry | aggs: aggs, last: bucket.last, events?: bucket.count > 0}}
   end
 
+  # Seconds of `minute` this instance recorded: from boot, and on the final
+  # write until now. A clock outside the minute counts it whole.
+  defp seconds(state, minute, final?) do
+    start = if state.booted in minute..(minute + 59), do: state.booted, else: minute
+    stop = if final?, do: System.os_time(:second), else: minute + 60
+    if stop in (start + 1)..(minute + 60)//1, do: stop - start, else: minute + 60 - start
+  end
+
   # Zero is below any log-scale range but is a real value (a request with no
   # queries), so it does not count as clamped.
   defp clamped?(%{min: min, max: max}, {low, gamma, buckets}) when min != nil,
@@ -897,10 +952,16 @@ defmodule Lookback.Flusher do
       start = Header.start(header, step, minute)
 
       agg =
-        for {_t, row} <- store(state.config, :range, [header, fine, start, minute + 60]),
+        for {t, row} <- store(state.config, :range, [header, fine, start, minute + 60]),
             row,
             reduce: nil do
-          agg -> Bucket.merge(agg, Bucket.from_row(row, spec.kind))
+          # The row of `minute` itself was written at shutdown: its data joins
+          # this instance's, but the minute is counted once, by this instance.
+          agg ->
+            Bucket.merge(agg, %{
+              Bucket.from_row(row, spec.kind)
+              | coverage: if(t == minute, do: 0, else: row.coverage)
+            })
         end
 
       {step, {start, agg}}

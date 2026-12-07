@@ -47,7 +47,7 @@ defmodule Lookback.ChartTest do
     assert Enum.all?(cols.p999, &is_nil/1)
   end
 
-  test "each display bucket carries the covered fraction of its rows" do
+  test "each display bucket carries the share of its time that was recorded" do
     now = div(System.os_time(:second), 3_600) * 3_600
     from = now - 60 * 86_400
 
@@ -67,7 +67,7 @@ defmodule Lookback.ChartTest do
       }
     end)
 
-    %{tier: 3_600, series: [%{coverage: [first | rest]}]} = payload(from, now, now)
+    %{tier: 3_600, coverage: [first | rest]} = payload(from, now, now)
     assert first < 1.0
     assert Enum.all?(Enum.reject(rest, &is_nil/1), &(&1 == 1.0))
   end
@@ -87,7 +87,7 @@ defmodule Lookback.ChartTest do
     on_exit(fn -> Calendar.put_time_zone_database(Calendar.UTCOnlyTimeZoneDatabase) end)
     config = Map.put(Lookback.config(), :timezone, "Test/Amsterdam")
 
-    %{starts: starts, series: [s]} =
+    %{starts: starts, coverage: coverage} =
       Lookback.Chart.payload(config, Lookback.headers(), from, now, now)
 
     for t <- starts,
@@ -103,7 +103,7 @@ defmodule Lookback.ChartTest do
       |> MapSet.new()
 
     assert lengths == MapSet.new([82_800, 86_400, 90_000])
-    assert length(s.coverage) == length(starts)
+    assert length(coverage) == length(starts)
   end
 
   test "a change from zero is new; without values in both windows there is none" do

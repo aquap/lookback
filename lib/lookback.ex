@@ -249,18 +249,24 @@ defmodule Lookback do
          markers: [%{at: ~U[2026-12-03 14:02:11Z], kind: :deploy,
                      label: "release 0.1.0 3f9e2c1", data: %{...}}, ...]}}
 
-  Per series, `count` and `sum` are exact totals for the window; counters
-  give `total` instead. `coverage` is the share of the window's closed
-  minutes that Lookback recorded, from 0 to 1: time while the app was down,
-  or older than the oldest kept rows, counts against it; time before a
-  series' first event does not, and neither does the minute still open.
+  Each stored bucket is in one of three states. While Lookback was not
+  recording (the app was down) it is a gap: no values and no counts. While
+  it was recording, a bucket with no events is zero: a count of 0, and `nil`
+  for measures such as p99 that need samples. Otherwise it holds its values.
+
+  Per series, `count` and `sum` are exact totals of the stored buckets that
+  start inside the window; counters give `total` instead. `coverage` is the
+  share of the window's closed time that Lookback recorded, from 0 to 1:
+  time while the app was down, or older than the oldest kept rows, counts
+  against it; the minute still open does not.
   Per measure, `mean` is the mean of the values the
   page draws (the basis of its "vs" column), `peak` the largest and
   `latest` the last. `change` is the relative change of the kind's default
   measure (p99 for distributions, the total for counters) against the
   compared window: `:new` when the compared value is zero, `nil` without
-  data in both. A point holds, per measure, the largest value in its
-  bucket, since a mean of quantiles hides spikes, and the summed count. A
+  data in both. Points use the page's bucket grid. A point holds, per
+  measure, the largest value in its bucket, since a mean of quantiles hides
+  spikes, and the summed count; it is `nil` where Lookback was not recording. A
   quantile from too few samples (p99 below 100, p99.9 below 1,000) is `nil`.
   Markers cover both windows.
 
