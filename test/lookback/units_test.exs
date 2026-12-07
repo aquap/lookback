@@ -46,6 +46,16 @@ defmodule Lookback.UnitsTest do
     p = Chart.scale(payload(:distribution, %{p99: [12.3456, 1500]}), :millisecond)
     assert p.unit == "s"
     assert hd(p.series).cols.p99 == [0.0123, 1.5]
+    # The total time scales with the values, so the table's total column reads in seconds too.
+    p =
+      Chart.scale(
+        put_in(payload(:distribution, %{p99: [1500]}).series, [
+          %{cols: %{p99: [1500]}, sum: 9000.0}
+        ]),
+        :millisecond
+      )
+
+    assert hd(p.series).sum == 9.0
 
     unit = &elem(Chart.unit(:summary, &1, &2), 1)
     assert unit.(:millisecond, 12.3) == "ms"

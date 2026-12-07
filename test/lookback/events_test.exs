@@ -121,6 +121,16 @@ defmodule Lookback.EventsTest do
     assert Events.fingerprint(:lookback) == fp
   end
 
+  test "a release is labelled by its commit; a fingerprint is left to the detail" do
+    assert Events.label(:deploy, %{vsn: "1.2.0", release: "abcdef123456"}) ==
+             "release 1.2.0 abcdef1"
+
+    assert Events.label(:deploy, %{vsn: "1.2.0", fingerprint: "844b69c4d54c99"}) ==
+             "release 1.2.0"
+
+    assert Events.detail(:deploy, %{fingerprint: "844b69c4d54c99"}) == "fingerprint 844b69c4d54c"
+  end
+
   test "marks and warnings are appended", %{tmp_dir: dir} do
     start(dir)
     Lookback.mark(String.duplicate("x", 300), %{by: "ops"})

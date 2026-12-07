@@ -322,7 +322,14 @@ defmodule Lookback.Chart do
     series = payload.series ++ (payload[:compare] || %{series: []}).series
     values = for s <- series, {_c, vs} <- s.cols, v <- vs, v, do: abs(v)
     {factor, name} = unit(payload.kind, unit, Enum.max(values, fn -> 0 end))
-    scale = fn series -> for s <- series, do: %{s | cols: scale_cols(s.cols, factor)} end
+    # Totals of a distribution or summary are in the values' unit, so they scale with them.
+    scale = fn series ->
+      for s <- series do
+        s
+        |> Map.put(:cols, scale_cols(s.cols, factor))
+        |> Map.put(:sum, s[:sum] && round3(s.sum * factor))
+      end
+    end
 
     payload
     |> Map.update!(:series, scale)
@@ -397,12 +404,16 @@ defmodule Lookback.Chart do
 
   def rank_name(payload, compare) do
     cond do
-      payload[:compare] -> "by change vs #{compare}"
-      payload.kind in [:distribution, :summary] -> "by total time"
-      payload.kind == :counter -> "by total"
+      payload[:compare] && payload.kind == :counter -> "by change in count vs #{compare}"
+      payload[:compare] -> "by change in #{measure_name(rank_column(payload))} vs #{compare}"
+      payload.kind in [:distribution, :summary] -> "by total"
+      payload.kind == :counter -> "by count"
       true -> "by mean"
     end
   end
+
+  defp measure_name(:p999), do: "p99.9"
+  defp measure_name(col), do: Atom.to_string(col)
 
   defp total(kind, s, _col) when kind in [:distribution, :summary], do: s.sum || 0
   defp total(:counter, s, _col), do: s.count || 0
