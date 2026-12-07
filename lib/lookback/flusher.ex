@@ -358,8 +358,12 @@ defmodule Lookback.Flusher do
 
   @impl true
   def handle_call({:tick, t}, _from, state) do
-    half = flip(state)
-    {:reply, :ok, state |> advance(t) |> close(t - 60, half)}
+    if repeat?(state, t) do
+      {:reply, :ok, state}
+    else
+      half = flip(state)
+      {:reply, :ok, state |> advance(t) |> close(t - 60, half)}
+    end
   end
 
   def handle_call({:put, rows}, _from, state) do
@@ -435,10 +439,15 @@ defmodule Lookback.Flusher do
   @impl true
   def handle_info(:boundary, state) do
     t = div(System.os_time(:second), 60) * 60
-    half = flip(state)
-    Process.send_after(self(), :close, @grace)
     schedule_boundary()
-    {:noreply, %{advance(state, t) | pending: {t - 60, half}}}
+
+    if repeat?(state, t) do
+      {:noreply, state}
+    else
+      half = flip(state)
+      Process.send_after(self(), :close, @grace)
+      {:noreply, %{advance(state, t) | pending: {t - 60, half}}}
+    end
   end
 
   def handle_info(:close, %{pending: {minute, half}} = state),
@@ -488,6 +497,16 @@ defmodule Lookback.Flusher do
     end
 
     :ets.delete(state.meta, {:copying, id})
+
+    # The open coarse buckets were started before the old rows were back on
+    # disk: rebuild them at the next close from the 1-minute rows.
+    series =
+      Map.new(state.series, fn
+        {key, %{header: %{id: ^id}} = entry} -> {key, %{entry | aggs: nil}}
+        other -> other
+      end)
+
+    state = %{state | series: series}
 
     copy = %{
       copy
@@ -552,12 +571,17 @@ defmodule Lookback.Flusher do
     Process.send_after(self(), :boundary, 60_000 - rem(ms, 60_000))
   end
 
-  defp advance(state, t) do
-    if state.last_tick && t < state.last_tick,
-      do: warn(state, :clock_step, %{from: state.last_tick, to: t})
+  defp advance(state, t), do: %{state | open: t, last_tick: t}
 
-    %{state | open: t, last_tick: t}
+  # A boundary at or before the last one handled: the timer fired early, or
+  # the clock stepped back. Closing again would overwrite closed rows, so the
+  # open minute keeps recording until the clock passes the last boundary.
+  defp repeat?(%{last_tick: last} = state, t) when last != nil and t <= last do
+    if t < last, do: warn(state, :clock_step, %{from: last, to: t})
+    true
   end
+
+  defp repeat?(_state, _t), do: false
 
   # Flips the parity flag and returns the half that just closed.
   defp flip(%{parity: parity}) do

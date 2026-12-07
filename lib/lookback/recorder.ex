@@ -6,7 +6,8 @@ defmodule Lookback.Recorder do
   # Per series, a :counters array holds two halves (one per minute parity) of
   #   count | sum | histogram (distributions only)
   # and an :atomics array holds min and max per half. Values are scaled to
-  # integers: by 1 for series whose first value was an integer, by 10^6 otherwise.
+  # integers: by 1 for measurements that are always integers (native durations,
+  # bytes), by 10^6 otherwise, so a fraction is kept even after integer values.
   #
   # The counters are plain atomics, not :write_concurrency: a 318-slot array is
   # 2.8 KB instead of 13 KB on 4 schedulers. An add costs ~7 ns more and slows to
@@ -31,7 +32,8 @@ defmodule Lookback.Recorder do
     :all?,
     :route?,
     :cap,
-    :half
+    :half,
+    :scale
   ]
 
   @doc "Precomputes what the handler needs for each metric."
@@ -53,7 +55,7 @@ defmodule Lookback.Recorder do
       route?: :route in metric.tags,
       cap: metric.reporter_options |> Keyword.get(:lookback, []) |> Keyword.get(:max_series)
     }
-    |> then(&%{&1 | half: half_size(&1)})
+    |> then(&%{&1 | half: half_size(&1), scale: scale(metric, ratio)})
   end
 
   # Telemetry.Metrics hides unit conversion in a closure. When the measurement
@@ -95,8 +97,18 @@ defmodule Lookback.Recorder do
   def half_size(%{histogram: {_, _, buckets}}), do: 2 + buckets
   def half_size(_spec), do: 2
 
-  def scale(v) when is_float(v), do: @float_scale
-  def scale(_v), do: 1
+  # Time measured in :native units (telemetry spans) and bytes are integers;
+  # stored unscaled, a byte count up to 9 EB fits. Anything else may be
+  # fractional: 10^6 keeps six decimal places and fits up to 9.2 x 10^12.
+  @time [:second, :millisecond, :microsecond, :nanosecond]
+  @bytes [:byte, :kilobyte, :megabyte]
+
+  defp scale(%{unit: unit}, ratio) when unit in @time do
+    if ratio == 1 / System.convert_time_unit(1, unit, :native), do: 1, else: @float_scale
+  end
+
+  defp scale(%{unit: unit}, _ratio) when unit in @bytes, do: 1
+  defp scale(_metric, _ratio), do: @float_scale
 
   def sentinels, do: {@min_sentinel, @max_sentinel}
 
@@ -177,9 +189,11 @@ defmodule Lookback.Recorder do
   defp put(_kind, nil, _v, _base, _mm, _hist, _last), do: :ok
   defp put(:counter, {c, _, _, _}, _v, base, _, _, _), do: :counters.add(c, base + 1, 1)
 
-  defp put(:last_value, {c, _, scale, id}, v, base, _, _, last) do
+  defp put(:last_value, {c, a, scale, id}, v, base, mm, _, last) do
+    s = scaled(v, scale)
     :counters.add(c, base + 1, 1)
-    :counters.add(c, base + 2, scaled(v, scale))
+    :counters.add(c, base + 2, s)
+    min_max(a, mm, s)
     :ets.insert(last, {id, v})
   end
 
@@ -208,7 +222,7 @@ defmodule Lookback.Recorder do
   # metrics are all at their cap folds new keys into "other". Neither calls
   # the Flusher. Otherwise the Flusher registers the key and records the
   # event's values, so no event is lost while a series is being created.
-  defp miss(gid, tuple, [spec | _], ops, m, md, p, config) do
+  defp miss(gid, tuple, [spec | _] = specs, ops, m, md, p, config) do
     router = router(spec, md)
     known = normalise(spec, tuple, router)
 
@@ -219,7 +233,7 @@ defmodule Lookback.Recorder do
             if keep == nil or keep?(keep, md, m), do: get(get, m, md)
           end)
 
-        scales = Enum.map(ops, fn {_, _, get, _, _} -> scale(get(get, m, md)) end)
+        scales = Enum.map(specs, & &1.scale)
         GenServer.cast(config.flusher, {:register, gid, tuple, scales, router, values})
 
       entries ->

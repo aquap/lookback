@@ -16,7 +16,7 @@ defmodule Lookback.Warnings do
       "a route tag is not one of the router's routes; tag by route, not by request path",
     handler_error: "the telemetry handler raised and the event was skipped",
     clock_step:
-      "the wall clock moved backwards; the repeated minutes overwrite the rows already there",
+      "the wall clock moved backwards; events are added to the open minute until the clock passes the last closed one",
     no_os_mon: "host metrics need :os_mon in extra_applications",
     definition_changed:
       "a metric's definition changed; its old history is kept under the old definition",

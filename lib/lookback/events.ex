@@ -41,7 +41,11 @@ defmodule Lookback.Events do
 
     case File.read(path) do
       {:ok, <<@magic, @version::little-16, records::binary>>} ->
-        {events, skipped} = decode(records, [], 0)
+        {events, skipped, tail} = decode(records, [], 0)
+        # A torn or corrupt tail is cut off, so later appends stay readable.
+        if tail != <<>>,
+          do: truncate(path, byte_size(@magic) + 2 + byte_size(records) - byte_size(tail))
+
         {:ok, events, skipped}
 
       {:ok, <<@magic, version::little-16, records::binary>>} ->
@@ -93,12 +97,23 @@ defmodule Lookback.Events do
          {kind, _} <- List.keyfind(@kinds, kind, 1) do
       decode(rest, [{at, kind, data} | acc], skipped)
     else
-      {:crc, false} -> {Enum.reverse(acc), skipped}
-      _ -> decode(rest, acc, skipped + 1)
+      {:crc, false} ->
+        {Enum.reverse(acc), skipped, <<n::little-16, bin::binary, crc::little-32, rest::binary>>}
+
+      _ ->
+        decode(rest, acc, skipped + 1)
     end
   end
 
-  defp decode(_tail, acc, skipped), do: {Enum.reverse(acc), skipped}
+  defp decode(tail, acc, skipped), do: {Enum.reverse(acc), skipped, tail}
+
+  defp truncate(path, size) do
+    with {:ok, fd} <- :file.open(path, [:read, :write, :raw, :binary]) do
+      :file.position(fd, size)
+      :file.truncate(fd)
+      :file.close(fd)
+    end
+  end
 
   defp safe(bin) do
     :erlang.binary_to_term(bin, [:safe])

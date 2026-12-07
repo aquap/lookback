@@ -143,7 +143,10 @@ defmodule Lookback.Bucket do
     walk(counts, i + 1, acc, ranks, found, value)
   end
 
-  @doc "For a last_value series, folds a minute's last value into min and max."
-  def sample_last(%__MODULE__{last: nil} = b), do: b
-  def sample_last(%__MODULE__{last: v} = b), do: %{b | min: v, max: v}
+  @doc """
+  For a last_value series, a minute with no samples takes the last value
+  carried from before as its min and max; a sampled minute keeps its own.
+  """
+  def sample_last(%__MODULE__{last: v, min: nil} = b) when v != nil, do: %{b | min: v, max: v}
+  def sample_last(b), do: b
 end
