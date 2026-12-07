@@ -51,6 +51,7 @@ defmodule Lookback.Chart do
         else: {grid(from, first.offset, step, width), width}
 
     kind = first.kind
+    round = if Keyword.get(opts, :round, true), do: &round3/1, else: & &1
 
     {rows, recording, closed} =
       read(
@@ -80,7 +81,7 @@ defmodule Lookback.Chart do
         %{
           label: label(tags),
           tags: tags,
-          cols: Map.new(columns(kind), &{&1, column(groups, kind, &1, width == step)}),
+          cols: Map.new(columns(kind), &{&1, column(groups, kind, &1, width == step, round)}),
           count: count(kind, counted),
           sum: sum(kind, counted)
         }
@@ -211,15 +212,15 @@ defmodule Lookback.Chart do
   defp label(tags), do: tags |> Enum.sort() |> Enum.map_join(" ", fn {_k, v} -> v end)
 
   # One value per display bucket when a bucket is one row, else its low and high.
-  defp column(groups, kind, col, single?) do
+  defp column(groups, kind, col, single?, round) do
     Enum.flat_map(groups, fn rows ->
       values = if enough?(col, rows), do: for(r <- rows, v = value(kind, col, r), do: v), else: []
 
       case {values, single?} do
         {[], true} -> [nil]
         {[], false} -> [nil, nil]
-        {[v], true} -> [round3(v)]
-        {vs, false} -> [round3(Enum.min(vs)), round3(Enum.max(vs))]
+        {[v], true} -> [round.(v)]
+        {vs, false} -> [round.(Enum.min(vs)), round.(Enum.max(vs))]
       end
     end)
   end
@@ -301,6 +302,66 @@ defmodule Lookback.Chart do
       do: Float.round(v / 1, min(digits, 15)),
       else: round(v / 10 ** -digits) * 10.0 ** -digits
   end
+
+  @rates [{1, "second"}, {60, "minute"}, {3600, "hour"}, {86_400, "day"}]
+  # Telemetry.Metrics converts bytes in steps of 1000; they are shown in steps of 1024.
+  @bytes %{byte: 1, kilobyte: 1_000, megabyte: 1_000_000}
+  @byte_units ~w(B KB MB GB TB)
+  @seconds %{nanosecond: 1.0e-9, microsecond: 1.0e-6, millisecond: 1.0e-3, second: 1}
+  @time_units [{1, "s"}, {1.0e-3, "ms"}, {1.0e-6, "µs"}]
+
+  @doc """
+  Puts each value of a payload built with `round: false` in the unit its
+  largest value reads best in, rounded, and that unit's name under `:unit`.
+  Counter rates go per second, minute, hour or day, the first where the peak
+  reaches 1; bytes go to the largest of B to TB the peak reaches, and times to
+  the largest of µs, ms and s. One unit
+  covers every series and the compared window, since they share an axis.
+  """
+  def scale(payload, unit) do
+    series = payload.series ++ (payload[:compare] || %{series: []}).series
+    values = for s <- series, {_c, vs} <- s.cols, v <- vs, v, do: abs(v)
+    {factor, name} = unit(payload.kind, unit, Enum.max(values, fn -> 0 end))
+    scale = fn series -> for s <- series, do: %{s | cols: scale_cols(s.cols, factor)} end
+
+    payload
+    |> Map.update!(:series, scale)
+    |> then(fn p -> if p[:compare], do: update_in(p.compare.series, scale), else: p end)
+    |> Map.put(:unit, name)
+  end
+
+  defp scale_cols(cols, factor),
+    do: Map.new(cols, fn {c, vs} -> {c, Enum.map(vs, &(&1 && round3(&1 * factor)))} end)
+
+  @doc false
+  def unit(:counter, unit, peak) do
+    {per, name} =
+      if peak == 0,
+        do: hd(@rates),
+        else: Enum.find(@rates, List.last(@rates), fn {s, _} -> peak * s >= 1 end)
+
+    {per, Enum.join(Enum.reject([unit_name(unit), "per #{name}"], &(&1 == "")), " ")}
+  end
+
+  def unit(_kind, unit, peak) when is_map_key(@bytes, unit) do
+    bytes = @bytes[unit]
+    i = Enum.find(4..0//-1, 0, &(peak * bytes >= 1024 ** &1))
+    {bytes / 1024 ** i, Enum.at(@byte_units, i)}
+  end
+
+  def unit(_kind, unit, peak) when is_map_key(@seconds, unit) do
+    base = @seconds[unit]
+
+    case Enum.find(@time_units, &(peak * base >= elem(&1, 0))) do
+      {size, name} -> {base / size, name}
+      nil -> {1, unit_name(unit)}
+    end
+  end
+
+  def unit(_kind, unit, _peak), do: {1, unit_name(unit)}
+
+  defp unit_name(:unit), do: ""
+  defp unit_name(unit), do: to_string(unit)
 
   @doc """
   The payload for `[from, to)` with a compared window `shift` seconds
