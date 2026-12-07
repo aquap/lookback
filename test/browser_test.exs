@@ -136,6 +136,60 @@ defmodule Lookback.BrowserTest do
     assert result["back"] == result["before"]
   end
 
+  test "markers of one kind at one moment draw one label, and labels stay inside the plot",
+       %{tmp_dir: dir} do
+    now = System.os_time(:second)
+    run = now - 3 * @day
+    stop_supervised!(TestApp.Telemetry)
+    log = Path.join(dir, "lookback")
+    File.mkdir_p!(log)
+    {:ok, [], 0} = Lookback.Events.open(log)
+
+    # One migrate run inserts 30 versions within seconds; 40 marks an hour apart
+    # need more label rows than the plot has.
+    migrations = for i <- 1..30, do: {run + i, :migration, %{repo: "Repo", version: "#{i}"}}
+    marks = for i <- 1..40, do: {now - 2 * @day + i * @hour, :mark, %{label: "mark #{i}"}}
+    Lookback.Events.append(log, migrations ++ marks)
+
+    start_supervised!(
+      {TestApp.Telemetry, otp_app: :lookback, path: dir, ticker: false, store: :file}
+    )
+
+    metric =
+      Enum.find(
+        Lookback.Metrics.default(),
+        &(&1.name == [:phoenix, :router_dispatch, :stop, :duration])
+      )
+
+    History.write(Lookback, metric, %{}, 600, (now - 8 * @day)..now, fn _ ->
+      %{
+        count: 600,
+        sum: 6_000.0,
+        min: 1.0,
+        max: 90.0,
+        p50: 10.0,
+        p90: 15.0,
+        p99: 40.0,
+        p999: 80.0
+      }
+    end)
+
+    url = "http://localhost:4123/dashboard/lookback?nav=phoenix&range=7d"
+    script = Path.expand("browser/markers.js", __DIR__)
+    {out, 0} = System.cmd("node", [script, url, to_string(run)])
+    result = Jason.decode!(out)
+
+    assert result["errors"] == []
+    texts = Enum.map(result["labels"], & &1["text"])
+    assert "30 migrations" in texts
+    refute Enum.any?(texts, &(&1 =~ ~r/^migration /))
+    assert Enum.any?(texts, &(&1 =~ ~r/^mark /))
+    assert length(texts) < 41
+    for l <- result["labels"], do: assert(l["y"] < result["plot"]["bottom"])
+    assert result["tip"] =~ "30 migrations"
+    assert result["tip"] =~ "migration 1 to migration 30"
+  end
+
   test "a line joins across minutes with no events and breaks where rows are missing" do
     import Telemetry.Metrics
     stop_supervised!(TestApp.Telemetry)
