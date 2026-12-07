@@ -365,11 +365,16 @@ defmodule Lookback.Page do
     :error, {:exception, _, _} -> nil
   end
 
+  # Sorted by name, as LiveDashboard's Metrics page lists its tabs.
   defp groups(metrics) do
     metrics
     |> Enum.group_by(&group_name/1)
-    |> Enum.sort_by(fn {name, _} -> Enum.find_index(metrics, &(group_name(&1) == name)) end)
+    |> Enum.sort_by(&elem(&1, 0))
   end
+
+  # The labels LiveDashboard's Metrics page gives its tabs.
+  defp nav_label("vm"), do: "VM"
+  defp nav_label(name), do: Phoenix.Naming.camelize(name)
 
   defp group_name(metric) do
     Keyword.get_lazy(metric.reporter_options, :nav, fn ->
@@ -399,7 +404,7 @@ defmodule Lookback.Page do
       page={@page}
       extra_params={["range", "compare"]}
     >
-      <:item :for={{name, _metrics} <- @groups} name={name}></:item>
+      <:item :for={{name, _metrics} <- @groups} name={name} label={nav_label(name)}></:item>
     </.live_nav_bar>
     <div :if={@group} class="lookback-toolbar mb-2">
       <.link
@@ -435,15 +440,17 @@ defmodule Lookback.Page do
         }
       >{label}</button>
     </div>
-    <.card :for={metric <- (@group && elem(@group, 1)) || []} title={Enum.join(metric.name, ".")}>
-      <div
-        id={chart_id(metric)}
-        phx-hook=".LookbackChart"
-        phx-update="ignore"
-        data-unit={unit(metric)}
-      >
-      </div>
-    </.card>
+    <div :for={metric <- (@group && elem(@group, 1)) || []} class="mb-4">
+      <.card inner_title={Enum.join(metric.name, ".")}>
+        <div
+          id={chart_id(metric)}
+          phx-hook=".LookbackChart"
+          phx-update="ignore"
+          data-unit={unit(metric)}
+        >
+        </div>
+      </.card>
+    </div>
     """
   end
 

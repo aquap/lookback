@@ -155,7 +155,9 @@ defmodule Lookback do
   `metric` may be the host's own definition rather than Lookback's: it is
   matched by name, and a metric with fewer tags than the recorded one (an
   untagged query time against Lookback's per-table series) reads the
-  recorded series combined.
+  recorded series combined. A counter or distribution gets `[]`: the page
+  counts each point of a counter as one event and draws a distribution as a
+  histogram, so per-minute rows would misread for both.
 
       live_dashboard "/dashboard", metrics_history: {Lookback, :metrics_history, []}
   """
@@ -278,13 +280,15 @@ defmodule Lookback do
     Lookback.Query.run(metric, opts)
   end
 
-  defp history_column(:counter, kind) when kind in [:counter, :summary, :distribution], do: :count
+  # LiveDashboard adds 1 per point to a counter and draws a distribution as a
+  # histogram of single values, so per-minute rows suit neither: both get none.
+  # A sum adds the values, so a recorded counter's per-minute counts fit it.
   defp history_column(:summary, kind) when kind in [:summary, :distribution], do: :mean
   defp history_column(:last_value, :last_value), do: :last
   defp history_column(:last_value, kind) when kind in [:summary, :distribution], do: :mean
   defp history_column(:summary, :last_value), do: :last
   defp history_column(:sum, :sum), do: :sum
-  defp history_column(:distribution, :distribution), do: :p50
+  defp history_column(:sum, :counter), do: :count
   defp history_column(_wanted, _stored), do: nil
 
   defp history_value(:mean, %{count: c, sum: s}) when c > 0, do: s / c

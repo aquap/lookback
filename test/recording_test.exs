@@ -85,17 +85,57 @@ defmodule Lookback.RecordingTest do
       Flusher.tick(Lookback, at: t0 + i * 60)
     end
 
-    [latency, count | _] = Lookback.Metrics.default()
-    history = Lookback.metrics_history(latency)
-    assert [%{label: "/users/:id", time: time, measurement: p50} | _] = history
-    assert time == t0 * 1_000_000
-    assert abs(p50 - 20) / 20 <= 0.05
+    # The page gets the latency distribution as a summary and the status
+    # counter as a sum, the kinds it draws over time.
+    [latency, count | _] = Lookback.Metrics.metrics()
+    assert %Telemetry.Metrics.Summary{} = latency
+    assert %Telemetry.Metrics.Sum{} = count
 
+    history = Lookback.metrics_history(latency)
+    assert [%{label: "/users/:id", time: time, measurement: mean} | _] = history
+    assert time == t0 * 1_000_000
+    assert mean == 20.0
+
+    # A sum adds the values, so one point per minute carries that minute's count.
     assert Enum.map(Lookback.metrics_history(count), & &1.measurement) == [3, 3, 3]
 
+    # The page would count each point of a counter as one event and put each
+    # point of a distribution in its histogram, so those kinds get none.
+    [latency_dist, counter | _] = Lookback.Metrics.default()
+    assert Lookback.metrics_history(latency_dist) == []
+    assert Lookback.metrics_history(counter) == []
+
     {:ok, view, _html} = live(build_conn(), "/dashboard/metrics?nav=phoenix")
+    html = render(view)
     # LiveDashboard renders each seeded point as a span carrying its label.
-    assert render(view) =~ ~s(data-x="/users/:id")
+    assert html =~ ~s(data-x="/users/:id")
+    assert html =~ ~s(data-metric="summary")
+    refute html =~ ~s(data-metric="distribution")
+    refute html =~ ~s(data-metric="counter")
+  end
+
+  test "the Lookback page orders and labels its tabs as LiveDashboard's Metrics page does", %{
+    tmp_dir: dir
+  } do
+    stop_supervised!(TestApp.Telemetry)
+
+    metrics =
+      Lookback.Metrics.vm() ++
+        Lookback.Metrics.phoenix() ++ [Telemetry.Metrics.summary("app.op.duration")]
+
+    start_supervised!(
+      {TestApp.Telemetry, otp_app: :lookback, path: dir, ticker: false, metrics: metrics}
+    )
+
+    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback")
+    html = render(view)
+
+    tabs =
+      Regex.scan(~r/class="nav-link[^"]*">\s*([^<]+?)\s*</, html, capture: :all_but_first)
+
+    assert tabs == [["App"], ["Phoenix"], ["VM"]]
+    # The page opens on the first tab, and each chart's name sits inside its card.
+    assert html =~ ~r/banner-card-title">\s*app.op.duration/
   end
 
   test "raised errors count by the status the client received" do
@@ -104,7 +144,7 @@ defmodule Lookback.RecordingTest do
     Enum.each(~w(ok ok raise missing missing sent throw), &fail/1)
     Flusher.tick(Lookback, at: t0 + 60)
 
-    [_, count, exceptions | _] = Lookback.Metrics.default()
+    [_, count, exceptions | _] = Lookback.Metrics.metrics()
     counts = Map.new(Lookback.metrics_history(count), &{&1.label, &1.measurement})
     # The throw gives the client a 500 but emits no endpoint.stop.
     assert %{"2xx" => 2, "4xx" => 2, "5xx" => 2} = counts
@@ -161,9 +201,9 @@ defmodule Lookback.RecordingTest do
     for _ <- 1..3, do: fail("queries")
     Flusher.tick(Lookback, at: t0 + 60)
 
-    [queries, db_time] = Lookback.Metrics.requests([TestApp.Repo])
-    assert [%{label: "/fail/:kind", measurement: q}] = Lookback.metrics_history(queries)
-    assert_in_delta q, 5, 5 * 0.05
+    names = [[:phoenix, :request, :queries], [:phoenix, :request, :db_time]]
+    [queries, db_time] = Enum.filter(Lookback.Metrics.metrics(), &(&1.name in names))
+    assert [%{label: "/fail/:kind", measurement: 5.0}] = Lookback.metrics_history(queries)
     assert [%{measurement: ms}] = Lookback.metrics_history(db_time)
     assert_in_delta ms, 10, 10 * 0.05
 

@@ -17,8 +17,14 @@ defmodule Lookback.MetricsTest do
     refute "shop.repo.query.total_time" in names(Lookback.Metrics.default(:other_app))
   end
 
-  test "metrics/0 is the list the running Lookback records" do
-    metrics = [Telemetry.Metrics.counter("a.b.count")]
+  test "metrics/0 is the list the running Lookback records, in kinds LiveDashboard draws" do
+    import Telemetry.Metrics
+
+    metrics = [
+      counter("a.b.count", tags: [:k]),
+      distribution("a.b.duration"),
+      last_value("a.b.size")
+    ]
 
     start_supervised!(
       {Lookback,
@@ -30,6 +36,11 @@ defmodule Lookback.MetricsTest do
     )
 
     on_exit(fn -> File.rm_rf!("tmp/metrics_test") end)
-    assert Lookback.Metrics.metrics() == metrics
+    assert [count, duration, size] = Lookback.Metrics.metrics()
+    assert %Telemetry.Metrics.Sum{name: [:a, :b, :count], tags: [:k]} = count
+    # LiveDashboard drops an event whose measurement is missing: each counts 1.
+    assert count.measurement.(%{duration: 5}) == 1
+    assert %Telemetry.Metrics.Summary{name: [:a, :b, :duration]} = duration
+    assert size == List.last(metrics)
   end
 end

@@ -43,11 +43,11 @@ With no options, Lookback records:
 - BEAM memory and run queues, and host CPU, memory and disk when `:os_mon` is in `extra_applications`;
 - LiveView socket connections.
 
-LiveDashboard's Metrics page keeps its own charts. Where Lookback records a metric of the same name (endpoint and route latency, repo times, VM memory and run queues), the chart opens with the last hour filled in after a restart. The others, such as channel and socket durations, start empty as before. To see Lookback's list on that page instead, set `metrics: Lookback.Metrics`.
+LiveDashboard's Metrics page keeps its own charts. Where Lookback records a metric of the same name (endpoint and route latency, repo times, VM memory and run queues), the chart opens with the last hour filled in after a restart. The others, such as channel and socket durations, start empty as before. To see Lookback's list on that page instead, set `metrics: Lookback.Metrics`. That page draws a distribution as a histogram with no time axis, and a counter only from events that carry a `:count` measurement, so the list it gets shows distributions as summaries (one line per route over time) and counters as running totals of their events.
 
 ## The Lookback page
 
-The page has a tab per metric group and a chart per metric, with ranges from 1 hour to 13 months. Dragging across a chart zooms every chart on the page and reloads finer data where the storage still holds it; double-clicking steps back out. A view that ends now redraws as each minute closes.
+The page has a tab per metric group, sorted by name as on the Metrics page, and a chart per metric, with ranges from 1 hour to 13 months. Dragging across a chart zooms every chart on the page and reloads finer data where the storage still holds it; double-clicking steps back out. A view that ends now redraws as each minute closes.
 
 - **Compare** draws the previous period, the same window a week earlier, or the same window 364 days earlier (so weekdays line up), in the same colour but fainter.
 - **Series.** A chart with several series, such as one per route, draws "all" and up to 9 others, with the top 4 in colour. Without compare they are ranked by total time spent (or total count for counters); with compare, by the size of the change. The table under the chart lists every series with its latest value, peak, count or total, share where one applies, and change. Each row can switch its own measure (p50, p90, p99, p99.9, min, mean or max), and clicking a measure's heading switches them all.
