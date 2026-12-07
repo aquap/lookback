@@ -1,0 +1,50 @@
+name: Release
+
+# Builds the Hex package and docs for a version tag and attaches both to a
+# GitHub Release. Nothing is published to Hex.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release, e.g. v0.9.1"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "28"
+          elixir-version: "1.20"
+
+      - run: mix deps.get
+      - name: Tag matches mix.exs version
+        run: |
+          version=$(mix run --no-start --no-compile --no-deps-check -e 'IO.write(Mix.Project.config()[:version])')
+          test "$TAG" = "v$version" || { echo "tag $TAG does not match version $version"; exit 1; }
+
+      - run: MIX_ENV=test mix test
+
+      - run: mix hex.build -o "lookback-${TAG#v}.tar"
+      - run: |
+          MIX_ENV=dev mix docs
+          tar -czf "lookback-${TAG#v}-docs.tar.gz" -C doc .
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes \
+            "lookback-${TAG#v}.tar" "lookback-${TAG#v}-docs.tar.gz"
