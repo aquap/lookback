@@ -46,5 +46,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes \
-            "lookback-${TAG#v}.tar" "lookback-${TAG#v}-docs.tar.gz"
+          files=("lookback-${TAG#v}.tar" "lookback-${TAG#v}-docs.tar.gz")
+          # A release made by hand before this ran keeps its notes and gets the files.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" --clobber "${files[@]}"
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes "${files[@]}"
+          fi
