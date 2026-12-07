@@ -192,6 +192,8 @@ defmodule Lookback.BrowserTest do
     # The release at the same moment is listed too, on its own row.
     assert [_, _] = String.split(result["tip"], "\n")
     assert result["tip"] =~ "release 1.2.0"
+    # The table's checkboxes line up with the plot's left edge.
+    assert abs(result["align"]) < 1
   end
 
   test "a line joins across minutes with no events and breaks where rows are missing" do

@@ -26,6 +26,7 @@ const { chromium } = require("playwright");
   const mx = await page.$eval(sel, (el, t) => el.uplot.valToPos(t, "x"), Number(process.argv[3]));
   await page.mouse.move(box.x + mx, box.y + box.h / 2);
   const tip = await page.$eval(`${sel} > div`, (d) => d.style.display === "block" ? d.textContent : null);
-  console.log(JSON.stringify({ errors, plot, labels, tip }));
+  const align = await page.$eval(sel, (el) => el.querySelector("input[type=checkbox]").getBoundingClientRect().left - el.querySelector(".u-over").getBoundingClientRect().left);
+  console.log(JSON.stringify({ errors, plot, labels, tip, align }));
   await browser.close();
 })().catch((e) => { console.log(JSON.stringify({ error: e.message, errors: globalThis.errs })); process.exit(1); });
