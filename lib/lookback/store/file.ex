@@ -141,9 +141,10 @@ defmodule Lookback.Store.File do
     tier = tier!(header, step)
     from = Lookback.Header.start(header, step, from)
     to = max(from, Lookback.Header.start(header, step, to + step - 1))
-    n = min(div(to - from, step), tier.length)
+    # The ring holds at most `length` slots: the newest ones of the range.
+    from = max(from, to - tier.length * step)
+    n = div(to - from, step)
     first = slot(tier, from)
-    to = from + n * step
 
     chunks =
       if first + n <= tier.length,

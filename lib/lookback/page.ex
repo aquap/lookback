@@ -334,12 +334,17 @@ defmodule Lookback.Page do
   end
 
   # A window with no values: no events while recording, or when recording of
-  # this metric started.
+  # this metric started. A series whose chosen measure is hidden for too few
+  # samples still has values in its other measures.
   defp empty(payload, headers) do
-    values = for s <- payload.series, {_, col} <- s.cols, v <- col, v != nil, do: v
+    values? =
+      Enum.any?(payload.series, fn s ->
+        Map.get(s, :available, []) != [] or
+          Enum.any?(s.cols, fn {_, col} -> Enum.any?(col, &(&1 != nil)) end)
+      end)
 
     cond do
-      values != [] -> nil
+      values? -> nil
       Enum.any?(payload.coverage) -> %{quiet: true}
       true -> since(headers |> Enum.map(& &1.created_at) |> Enum.min(), payload.start)
     end
