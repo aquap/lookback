@@ -277,12 +277,16 @@ defmodule Lookback.BrowserTest do
     script = Path.expand("browser/shading.js", __DIR__)
     url = "http://localhost:4123/dashboard/lookback?nav=test"
     {out, 0} = System.cmd("node", [script, url, "test-op-duration"])
-    assert %{"hour" => hour, "clicked" => clicked, "fresh" => fresh} = Jason.decode!(out)
+
+    assert %{"hour" => hour, "clicked" => clicked, "fresh" => fresh, "spill" => spill} =
+             Jason.decode!(out)
 
     # The clear span is half the 1h chart and a twelfth of the 6h one.
     assert hour =~ ~r/^g+[.g]+g+$/
     assert fresh =~ ~r/^g{150,}[.g]*\.{5,}[.g]*g+$/
     assert clicked == fresh
+    # No shading beside the plot, though the first bucket starts before the window.
+    assert spill == 0
   end
 
   defp chart(query) do

@@ -10,6 +10,15 @@ const profile = (s) => {
   return out.join("");
 };
 
+// Shaded pixels left and right of the plot, in the band the plot's top row sits in.
+const outside = (s) => {
+  const u = document.querySelector(s).uplot, {left, top, width} = u.bbox, c = u.ctx.canvas;
+  const d = u.ctx.getImageData(0, top + 2, c.width, 1).data;
+  let n = 0;
+  for (let x = 0; x < c.width; x++) if ((x < left || x >= left + width) && d[x * 4 + 3] > 0 && d[x * 4 + 3] < 60) n++;
+  return n;
+};
+
 (async () => {
   const [base, id] = process.argv.slice(2), sel = `#${id}`;
   const browser = await chromium.launch();
@@ -28,6 +37,7 @@ const profile = (s) => {
   await page.waitForTimeout(300);
   const clicked = await page.evaluate(profile, sel);
   const fresh = await (await open("6h")).evaluate(profile, sel);
-  console.log(JSON.stringify({ hour, clicked, fresh }));
+  const spill = await page.evaluate(outside, sel);
+  console.log(JSON.stringify({ hour, clicked, fresh, spill }));
   await browser.close();
 })().catch((e) => { console.log(JSON.stringify({ error: e.message })); process.exit(1); });
