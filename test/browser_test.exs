@@ -296,6 +296,47 @@ defmodule Lookback.BrowserTest do
     assert spill == 0
   end
 
+  test "a custom window keeps its button across tabs, follows the latest data from the right edge, and revisited tabs do not jump" do
+    now = System.os_time(:second)
+    metric = hd(Lookback.Metrics.default())
+
+    row = fn t ->
+      %{
+        count: 10,
+        sum: 100.0,
+        min: 1.0,
+        max: 20.0,
+        p50: 9.0 + rem(t, 5),
+        p90: 15.0,
+        p99: 19.0,
+        p999: 20.0
+      }
+    end
+
+    History.write(Lookback, metric, %{}, 60, (now - 6 * @hour)..(now - 120), row)
+
+    script = Path.expand("browser/window.js", __DIR__)
+    url = "http://localhost:4123/dashboard/lookback?nav=phoenix&range=6h"
+    {out, 0} = System.cmd("node", [script, url, "phoenix-router_dispatch-stop-duration", "vm"])
+    result = Jason.decode!(out)
+
+    assert result["errors"] == []
+    # Marker buttons wrap under the first of them.
+    assert result["rows"] > 1
+    assert length(result["starts"]) == 1
+    # A drag inside the last six hours, read without a date when it falls today
+    # (two times), or with one when it crosses midnight.
+    assert result["dragged"] =~ ~r/^(\d+ \w+ )?\d\d:\d\d – (\d+ \w+ )?\d\d:\d\d$/
+    assert result["otherTab"]["label"] == result["dragged"]
+    assert result["otherTab"]["url"] =~ ~r/nav=vm.*from=\d+.*to=\d+/
+    assert result["back"]["label"] == nil
+    assert result["back"]["url"] =~ "range=6h"
+    assert result["edge"]["label"] =~ ~r/ – now$/
+    assert result["edge"]["url"] =~ ~r/last=\d+/
+    # Cards keep their place while a tab seen before loads.
+    assert result["moved"] <= 2
+  end
+
   defp chart(query) do
     script = Path.expand("browser/chart.js", __DIR__)
     url = "http://localhost:4123/dashboard/lookback?nav=phoenix&" <> query

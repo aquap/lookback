@@ -19,6 +19,7 @@ defmodule Lookback.Page do
     {"13mo", 396 * 86_400}
   ]
   @default_range "24h"
+  @longest 396 * 86_400
 
   # Shift of the compared window: the window's own length, or a fixed span.
   # Last year is 364 days, so weekdays line up.
@@ -26,19 +27,27 @@ defmodule Lookback.Page do
 
   @uplot Path.expand("../../priv/uplot", __DIR__)
   @hook Path.expand("page.js", __DIR__)
+  @window Path.expand("window.js", __DIR__)
   @external_resource @hook
+  @external_resource @window
   @external_resource Path.join(@uplot, "uPlot.iife.min.js")
   @external_resource Path.join(@uplot, "uPlot.min.css")
   @uplot_js File.read!(Path.join(@uplot, "uPlot.iife.min.js"))
   @uplot_css File.read!(Path.join(@uplot, "uPlot.min.css"))
-  @hook_js File.read!(@hook)
+  @chart_js """
+  if (!window.uPlot) { #{@uplot_js}; window.uPlot = uPlot; }
+  #{File.read!(@hook)}
+  """
+  @window_js File.read!(@window)
 
-  defmacrop hook_script do
+  # A hook whose body, kept in the attribute named, returns the hook.
+  defmacrop hook_script(name, attribute) do
+    body = Module.get_attribute(__CALLER__.module, attribute)
+
     template = """
-    <script :type={Phoenix.LiveView.ColocatedHook} name=".LookbackChart" runtime nonce={@csp_nonces.script}>
+    <script :type={Phoenix.LiveView.ColocatedHook} name="#{name}" runtime nonce={@csp_nonces.script}>
     (() => {
-    if (!window.uPlot) { #{@uplot_js}; window.uPlot = uPlot; }
-    #{@hook_js}
+    #{body}
     })()
     </script>
     """
@@ -76,25 +85,28 @@ defmodule Lookback.Page do
        uplot_css: @uplot_css,
        selected: %{},
        measures: %{},
-       markers: Enum.map(@marker_kinds, &elem(&1, 0))
+       markers: Enum.map(@marker_kinds, &elem(&1, 0)),
+       zooms: []
      )}
   end
 
+  # The window shown: a preset range, a custom window that follows the latest
+  # data (`last` seconds up to now), or a fixed one. All three live in the
+  # address, so switching tabs keeps them.
   @impl true
   def handle_params(params, _uri, socket) do
-    range =
-      if List.keymember?(@ranges, params["range"], 0), do: params["range"], else: @default_range
+    view = view(params)
 
     group =
       List.keyfind(socket.assigns.groups, params["nav"], 0) || List.first(socket.assigns.groups)
 
     socket =
       assign(socket,
-        range: range,
+        view: view,
         group: group,
-        compare: compare(socket.assigns.config, params["compare"], range),
-        zoom: nil,
-        zooms: [],
+        compare: compare(socket.assigns.config, params["compare"], seconds(view)),
+        # A preset clears the zooms a double-click steps back through.
+        zooms: if(match?({:range, _}, view), do: [], else: socket.assigns.zooms),
         warnings:
           if(socket.assigns.config,
             do: call(socket, Lookback, :warnings, [socket.assigns.lookback]),
@@ -113,15 +125,18 @@ defmodule Lookback.Page do
     now = System.os_time(:second)
     closed = call(socket, Lookback, :closed, [socket.assigns.lookback])
     socket = assign(socket, closed: closed)
-    {:noreply, push_charts(socket, now - Map.new(@ranges)[socket.assigns.range], now, now)}
+    {from, to} = window(socket.assigns.view, now)
+    {:noreply, push_charts(socket, from, to, now)}
   end
 
-  # A range view ending now is redrawn when the Flusher has closed another
-  # minute; a zoomed view stays as it is.
+  # A view ending now is redrawn when the Flusher has closed another minute; a
+  # fixed window stays as it is.
   @impl true
   def handle_refresh(%{assigns: %{config: nil}} = socket), do: {:noreply, socket}
 
-  def handle_refresh(%{assigns: %{zoom: nil}} = socket) do
+  def handle_refresh(%{assigns: %{view: {:fixed, _, _}}} = socket), do: {:noreply, socket}
+
+  def handle_refresh(socket) do
     if connected?(socket) and
          call(socket, Lookback, :closed, [socket.assigns.lookback]) != socket.assigns[:closed],
        do: send(self(), :load)
@@ -129,31 +144,33 @@ defmodule Lookback.Page do
     {:noreply, socket}
   end
 
-  def handle_refresh(socket), do: {:noreply, socket}
-
   @impl true
-  # Each zoom remembers the window it replaced; a click on a marker centres
-  # the window on it and turns compare off.
+  # Each zoom remembers the view it replaced. A selection reaching the right
+  # edge of a view that ends now keeps following the latest data, at its width.
+  # A click on a marker centres the window on it and turns compare off.
   def handle_event("lookback:zoom", %{"from" => from, "to" => to} = params, socket)
       when from < to do
-    socket =
-      socket
-      |> assign(zoom: {from, to}, zooms: [socket.assigns.zoom | socket.assigns.zooms])
-      |> then(&if params["centre"], do: assign(&1, compare: "none"), else: &1)
+    view =
+      if params["edge"] && !params["centre"] && !match?({:fixed, _, _}, socket.assigns.view),
+        do: {:last, max(System.os_time(:second) - from, 60)},
+        else: {:fixed, from, to}
 
-    {:noreply, push_charts(socket, from, to, System.os_time(:second))}
+    compare = if params["centre"], do: "none", else: socket.assigns.compare
+    socket = assign(socket, zooms: [socket.assigns.view | socket.assigns.zooms])
+    {:noreply, push_patch(socket, to: path(socket, view, compare))}
   end
 
-  # Double-click: back to the previous window, or to the selected range at the top.
+  # Double-click: back to the previous view, or from a custom window opened
+  # from an address to the default range.
   def handle_event("lookback:back", _params, socket) do
-    case socket.assigns.zooms do
-      [{from, to} | rest] ->
-        socket = assign(socket, zoom: {from, to}, zooms: rest)
-        {:noreply, push_charts(socket, from, to, System.os_time(:second))}
+    case {socket.assigns.zooms, socket.assigns.view} do
+      {[], {:range, _}} ->
+        {:noreply, socket}
 
-      _ ->
-        send(self(), :load)
-        {:noreply, assign(socket, zoom: nil, zooms: [])}
+      {zooms, _} ->
+        [view | rest] = if zooms == [], do: [{:range, @default_range}], else: zooms
+        socket = assign(socket, zooms: rest)
+        {:noreply, push_patch(socket, to: path(socket, view, socket.assigns.compare))}
     end
   end
 
@@ -184,27 +201,68 @@ defmodule Lookback.Page do
     {:noreply, redraw(socket)}
   end
 
-  # A range view is redrawn ending now: its finest tier may span exactly the
-  # range (10-minute rows for 30 days), so the window drawn a moment ago no
-  # longer fits that tier. A zoomed view keeps its window.
-  defp redraw(socket, only \\ nil)
-
-  defp redraw(%{assigns: %{zoom: nil}} = socket, only) do
+  # A view ending now is redrawn ending now: its finest tier may span exactly
+  # the range (10-minute rows for 30 days), so the window drawn a moment ago no
+  # longer fits that tier. A fixed window stays as it is.
+  defp redraw(socket, only \\ nil) do
     now = System.os_time(:second)
-    push_charts(socket, now - Map.new(@ranges)[socket.assigns.range], now, now, only)
+    {from, to} = window(socket.assigns.view, now)
+    push_charts(socket, from, to, now, only)
   end
 
-  defp redraw(socket, only) do
-    {from, to} = socket.assigns.window
-    push_charts(socket, from, to, System.os_time(:second), only)
+  defp view(params) do
+    case {int(params["from"]), int(params["to"]), int(params["last"])} do
+      {from, to, _} when is_integer(from) and is_integer(to) and from < to ->
+        {:fixed, from, to}
+
+      {_, _, last} when is_integer(last) and last >= 60 ->
+        {:last, min(last, @longest)}
+
+      _ ->
+        {:range,
+         if(List.keymember?(@ranges, params["range"], 0),
+           do: params["range"],
+           else: @default_range
+         )}
+    end
   end
+
+  defp int(nil), do: nil
+
+  defp int(text) do
+    case Integer.parse(text) do
+      {n, ""} -> n
+      _ -> nil
+    end
+  end
+
+  defp window({:range, range}, now), do: {now - Map.new(@ranges)[range], now}
+  defp window({:last, seconds}, now), do: {now - seconds, now}
+  defp window({:fixed, from, to}, _now), do: {from, to}
+
+  defp seconds(view) do
+    {from, to} = window(view, 0)
+    to - from
+  end
+
+  defp view_params({:range, range}), do: [range: range]
+  defp view_params({:last, seconds}), do: [last: seconds]
+  defp view_params({:fixed, from, to}), do: [from: from, to: to]
+
+  # The page's address for a view; params of the view it replaces are dropped.
+  defp path(%{socket: socket, page: page, group: {nav, _}}, view, compare) do
+    params = [nav: nav] ++ view_params(view) ++ [compare: compare]
+    live_dashboard_path(socket, %{page | params: %{}}, params)
+  end
+
+  defp path(%Phoenix.LiveView.Socket{} = socket, view, compare),
+    do: path(Map.put(socket.assigns, :socket, socket), view, compare)
 
   # A pick on one chart redraws only that chart; reading every chart made each
   # click slow, and a slow reply undid the clicks made after it.
   defp push_charts(socket, from, to, now, only \\ nil)
 
   defp push_charts(%{assigns: %{group: {_, metrics}}} = socket, from, to, now, only) do
-    socket = assign(socket, window: {from, to})
     metrics = if only, do: Enum.filter(metrics, &(chart_id(&1) == only)), else: metrics
 
     headers =
@@ -332,10 +390,10 @@ defmodule Lookback.Page do
   defp shift(:window, from, to), do: to - from
   defp shift(seconds, _from, _to), do: seconds
 
-  # A compare from the URL, or none when unknown or too long for the range.
-  defp compare(config, compare, range) do
+  # A compare from the URL, or none when unknown or too long for the window.
+  defp compare(config, compare, window) do
     if List.keymember?(@compares, compare, 0) and config != nil and
-         compare_fits?(config, compare, Map.new(@ranges)[range]),
+         compare_fits?(config, compare, window),
        do: compare,
        else: "none"
   end
@@ -346,9 +404,9 @@ defmodule Lookback.Page do
   defp compare_fits?(config, compare, window),
     do: window <= Chart.max_compare_window(config.tiers, Map.new(@compares)[compare])
 
-  # Button title for a compare the selected range is too long for.
-  defp compare_title(config, compare, range) do
-    unless compare_fits?(config, compare, Map.new(@ranges)[range]) do
+  # Button title for a compare the selected window is too long for.
+  defp compare_title(config, compare, view) do
+    unless compare_fits?(config, compare, seconds(view)) do
       days = div(Chart.max_compare_window(config.tiers, Map.new(@compares)[compare]), 86_400)
       "needs a window of #{days} days or less"
     end
@@ -451,8 +509,10 @@ defmodule Lookback.Page do
     ~H"""
     <style nonce={@csp_nonces.style}>
       {@uplot_css}
+      .lookback-markers { flex: 1 1 0; min-width: 16rem; }
     </style>
-    {hook_script()}
+    {hook_script(".LookbackChart", :chart_js)}
+    {hook_script(".LookbackWindow", :window_js)}
     <p :if={@config == nil}>Lookback is not running on {@page.node}.</p>
     <div :if={@warnings != []}>
       <h5 class="card-title">Lookback warnings</h5>
@@ -468,51 +528,65 @@ defmodule Lookback.Page do
       :if={@groups != []}
       id="lookback-nav"
       page={@page}
-      extra_params={["range", "compare"]}
+      extra_params={["range", "last", "from", "to", "compare"]}
     >
       <:item :for={{name, _metrics} <- @groups} name={name} label={nav_label(name)}></:item>
     </.live_nav_bar>
-    <div :if={@group} class="lookback-toolbar mb-2">
-      <.link
-        :for={{range, _} <- ranges()}
-        patch={
-          live_dashboard_path(@socket, @page, nav: elem(@group, 0), range: range, compare: @compare)
-        }
-        class={
-          if range == @range and @zoom == nil,
-            do: "btn btn-primary btn-sm",
-            else: "btn btn-link btn-sm"
-        }
-      >{range}</.link>
-      <span class="ml-3 small">compare</span>
-      <%= for {compare, _} <- compares() do %>
+    <%!-- Marker buttons that do not fit wrap under the first of them. --%>
+    <div :if={@group} class="lookback-toolbar d-flex flex-wrap align-items-baseline mb-2">
+      <div>
+        <div class="text-nowrap">
+          <.link
+            :for={{range, _} <- ranges()}
+            patch={path(assigns, {:range, range}, @compare)}
+            class={
+              if @view == {:range, range}, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"
+            }
+          >{range}</.link>
+        </div>
+        <%!-- A custom window, from a drag or a marker click, gets a button under the ranges. --%>
         <span
-          :if={title = compare_title(@config, compare, @range)}
-          class="btn btn-link btn-sm disabled"
-          title={title}
-        >{compare}</span>
-        <.link
-          :if={!compare_title(@config, compare, @range)}
-          patch={
-            live_dashboard_path(@socket, @page, nav: elem(@group, 0), range: @range, compare: compare)
-          }
-          class={if compare == @compare, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
-        >{compare}</.link>
-      <% end %>
-      <span class="ml-3 small">markers</span>
-      <button
-        :for={{kind, label} <- marker_kinds()}
-        type="button"
-        phx-click="lookback:markers"
-        phx-value-kind={kind}
-        class={
-          if kind in @markers, do: "btn btn-primary btn-sm mr-1", else: "btn btn-link btn-sm mr-1"
-        }
-      >{label}</button>
+          :if={!match?({:range, _}, @view)}
+          id="lookback-window"
+          phx-hook=".LookbackWindow"
+          class="btn btn-primary btn-sm mt-1 mb-1"
+          title="Double-click a chart to go back"
+          data-zone={zone(@config)}
+          {window_data(@view)}
+        ></span>
+      </div>
+      <div class="text-nowrap ml-3">
+        <span class="small">compare</span>
+        <%= for {compare, _} <- compares() do %>
+          <span
+            :if={title = compare_title(@config, compare, @view)}
+            class="btn btn-link btn-sm disabled"
+            title={title}
+          >{compare}</span>
+          <.link
+            :if={!compare_title(@config, compare, @view)}
+            patch={path(assigns, @view, compare)}
+            class={if compare == @compare, do: "btn btn-primary btn-sm", else: "btn btn-link btn-sm"}
+          >{compare}</.link>
+        <% end %>
+      </div>
+      <div class="lookback-markers d-flex align-items-baseline ml-3">
+        <span class="small mr-1">markers</span>
+        <div class="d-flex flex-wrap">
+          <button
+            :for={{kind, label} <- marker_kinds()}
+            type="button"
+            phx-click="lookback:markers"
+            phx-value-kind={kind}
+            class={
+              if kind in @markers,
+                do: "btn btn-primary btn-sm mr-1 mb-1",
+                else: "btn btn-link btn-sm mr-1 mb-1"
+            }
+          >{label}</button>
+        </div>
+      </div>
     </div>
-    <p :if={@zoom} class="small text-muted mb-2">
-      Zoomed in; double-click a chart to go back.
-    </p>
     <div :for={metric <- (@group && elem(@group, 1)) || []} class="mb-4">
       <.card inner_title={title(metric)}>
         <div
@@ -525,6 +599,9 @@ defmodule Lookback.Page do
     </div>
     """
   end
+
+  defp window_data({:last, seconds}), do: ["data-last": seconds]
+  defp window_data({:fixed, from, to}), do: ["data-from": from, "data-to": to]
 
   defp ranges, do: @ranges
   defp marker_kinds, do: @marker_kinds

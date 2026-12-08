@@ -70,10 +70,65 @@ defmodule Lookback.AcceptanceTest do
     day = p50(view, day)
     assert %{cols: %{p50: p50}} = Enum.find(day.series, &(&1.label == "all"))
     assert length(p50) == 144
-    # While zoomed, no range is shown as selected and the page says how to go back.
+    # While zoomed, no range is shown as selected; the window's own button
+    # holds it, and the tabs carry it.
     html = render(view)
-    assert html =~ "Zoomed in; double-click a chart to go back."
+    assert html =~ ~s(data-from="#{from}" data-to="#{from + @day}")
     refute html =~ ~r/btn-primary btn-sm"[^>]*>13mo/
+    assert html =~ ~r/href="[^"]*nav=vm[^"]*from=#{from}&amp;to=#{from + @day}/
+  end
+
+  test "a custom window lives in the address and survives a tab switch" do
+    {:ok, view, _html} =
+      live(build_conn(), "/dashboard/lookback?nav=phoenix&range=24h&compare=week")
+
+    assert_push_event view, "lookback:data", %{id: @chart}
+    now = System.os_time(:second)
+
+    render_hook(view, "lookback:zoom", %{"from" => now - 7_200, "to" => now - 3_600})
+    path = assert_patch(view)
+
+    assert path =~ "from=#{now - 7_200}" and path =~ "to=#{now - 3_600}" and
+             path =~ "compare=week"
+
+    {:ok, other, _html} = live(build_conn(), String.replace(path, "nav=phoenix", "nav=vm"))
+    assert render(other) =~ ~s(data-from="#{now - 7_200}")
+    refute render(other) =~ ~r/btn-primary btn-sm"[^>]*>24h/
+
+    # A preset drops the custom window.
+    other |> element("a", "7d") |> render_click()
+    path = assert_patch(other)
+    assert path =~ "range=7d"
+    refute path =~ "from="
+  end
+
+  test "a selection reaching the right edge keeps following the latest data" do
+    minute = div(System.os_time(:second), 60) * 60 - 120
+    Lookback.Flusher.tick(Lookback, at: minute)
+    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=24h")
+    assert_push_event view, "lookback:data", %{id: @chart}
+
+    now = System.os_time(:second)
+    render_hook(view, "lookback:zoom", %{"from" => now - 3_600, "to" => now, "edge" => true})
+    assert assert_patch(view) =~ ~r/last=36\d\d\b/
+    assert_push_event view, "lookback:data", %{id: @chart}
+    assert render(view) =~ ~r/data-last="36\d\d"/
+
+    Lookback.Flusher.tick(Lookback, at: minute + 60)
+    send(view.pid, :refresh)
+    assert_push_event view, "lookback:data", %{id: @chart}
+
+    # The edge of a fixed window is not the latest data.
+    render_hook(view, "lookback:zoom", %{"from" => now - 3_600, "to" => now - 1_800})
+    assert_patch(view)
+
+    render_hook(view, "lookback:zoom", %{
+      "from" => now - 3_000,
+      "to" => now - 1_800,
+      "edge" => true
+    })
+
+    assert assert_patch(view) =~ "to=#{now - 1_800}"
   end
 
   test "a range view redraws when a minute closes; a zoomed view does not" do
@@ -357,18 +412,22 @@ defmodule Lookback.AcceptanceTest do
 
     for {from, to} <- [first, {now - 4 * 3_600, now - 3 * 3_600}] do
       render_hook(view, "lookback:zoom", %{"from" => from, "to" => to})
+      assert_patch(view)
       assert_push_event view, "lookback:data", %{id: @chart}
     end
 
     render_hook(view, "lookback:back", %{})
+    assert_patch(view)
     assert_push_event view, "lookback:data", %{id: @chart, start: start, step: step}
     assert abs(start - elem(first, 0)) <= 2 * step
 
     render_hook(view, "lookback:back", %{})
+    assert assert_patch(view) =~ "range=24h"
     assert_push_event view, "lookback:data", %{id: @chart, start: start}
     assert abs(start - (now - 86_400)) <= 1_200
 
     render_hook(view, "lookback:zoom", %{"from" => now - 3_600, "to" => now, "centre" => true})
+    assert assert_patch(view) =~ "compare=none"
     assert_push_event view, "lookback:data", %{id: @chart} = centred
     refute Map.has_key?(centred, :compare)
   end
