@@ -331,7 +331,7 @@ defmodule Lookback.BrowserTest do
     assert result["otherTab"]["url"] =~ ~r/nav=vm.*from=\d+.*to=\d+/
     assert result["back"]["label"] == nil
     assert result["back"]["url"] =~ "range=6h"
-    assert result["edge"]["label"] =~ ~r/ – now$/
+    assert result["edge"]["label"] =~ ~r/^\d+ hours? ago – now$/
     assert result["edge"]["url"] =~ ~r/last=\d+/
     # Cards keep their place while a tab seen before loads.
     assert result["moved"] <= 2
