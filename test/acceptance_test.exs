@@ -398,8 +398,16 @@ defmodule Lookback.AcceptanceTest do
     assert Enum.any?(markers, &(&1.kind == :mark))
 
     view |> element("button", "marks") |> render_click()
+    path = assert_patch(view)
+    assert path =~ "hide=mark"
     assert_push_event view, "lookback:data", %{id: @chart, markers: markers}
     refute Enum.any?(markers, &(&1.kind == :mark))
+
+    # A reload, or another tab, keeps the kind off.
+    {:ok, reloaded, _html} = live(build_conn(), path)
+    assert_push_event reloaded, "lookback:data", %{id: @chart, markers: markers}
+    refute Enum.any?(markers, &(&1.kind == :mark))
+    assert render(reloaded) =~ ~r/href="[^"]*hide=mark/
   end
 
   test "double-click steps back through zooms, then to the range; a marker click turns compare off" do

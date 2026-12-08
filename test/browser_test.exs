@@ -333,6 +333,13 @@ defmodule Lookback.BrowserTest do
     assert result["back"]["url"] =~ "range=6h"
     assert result["edge"]["label"] =~ ~r/^\d+ hours? ago – now$/
     assert result["edge"]["url"] =~ ~r/last=\d+/
+
+    # Ends at or past the right edge follow now; an end past the left edge is
+    # the window's start. No drag moves the chart on the page.
+    drags = result["drags"]
+    for d <- ~w(flick nearEdge short), do: assert(drags[d]["url"] =~ ~r/last=\d+/, d)
+    assert drags["left"]["url"] =~ ~r/from=\d+.*to=\d+/
+    assert Enum.all?(Map.values(drags), &(&1["moved"] == 0))
     # Cards keep their place while a tab seen before loads.
     assert result["moved"] <= 2
   end

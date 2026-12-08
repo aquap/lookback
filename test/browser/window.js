@@ -51,9 +51,31 @@ const { chromium } = require("playwright");
   await page.dblclick(`${sel} .u-over`);
   await settle();
   const back = { label: await label(), url: page.url() };
-  // A few pixels short of the plot's right edge, as a hand drag ends.
-  await drag(0.5, 0.99);
-  const edge = { label: await label(), url: page.url() };
+  // Drags as a hand makes them, each from the range view: a flick that leaves
+  // the plot on its first move and is released outside the card, one that
+  // starts near the edge and ends at the window's edge, one stopping a few
+  // pixels short, and one past the left edge. `top` is the chart's place on
+  // the page before and after, which must not change.
+  const hand = async (start, path) => {
+    await page.goto(url);
+    await drawn();
+    const box = await page.locator(`${sel} .u-over`).first().boundingBox();
+    const top = await page.$eval(sel, (el) => el.getBoundingClientRect().top);
+    await page.mouse.move(box.x + box.width * start, box.y + 40);
+    await page.mouse.down();
+    for (const [fx, dy] of path) await page.mouse.move(fx === "window" ? 759 : box.x + box.width * fx, box.y + 40 + dy);
+    await page.mouse.up();
+    await settle();
+    const after = await page.$eval(sel, (el) => el.getBoundingClientRect().top);
+    return { label: await label(), url: page.url(), moved: Math.abs(after - top) };
+  };
+  const drags = {
+    flick: await hand(0.5, [[1.3, 300]]),
+    nearEdge: await hand(0.9, [[1.05, 0], ["window", 20]]),
+    short: await hand(0.5, [[0.8, 0], [0.99, 0]]),
+    left: await hand(0.3, [[0.1, 0], [-0.2, 0]]),
+  };
+  const edge = drags.short;
 
   // Positions of the charts in every frame while the tab, seen before, loads again.
   await page.click(`a[href*="nav=${tab}"]`);
@@ -74,6 +96,6 @@ const { chromium } = require("playwright");
   const moved = Math.max(...frames.flatMap((f) => f.map(([, y], k) => Math.abs(y - last[k][1]))));
   const loading = frames.length;
 
-  console.log(JSON.stringify({ errors, rows, starts, dragged, otherTab, back, edge, moved, loading }));
+  console.log(JSON.stringify({ errors, rows, starts, dragged, otherTab, back, edge, drags, moved, loading }));
   await browser.close();
 })().catch((e) => { console.log(JSON.stringify({ error: e.message })); process.exit(1); });
