@@ -234,4 +234,20 @@ defmodule Lookback.QueryTest do
 
     assert_in_delta coverage, 30 / 500, 0.005
   end
+
+  test "a window of two rows per bucket is read as low and high pairs", %{tmp_dir: dir} do
+    start(dir)
+    # 720 one-minute rows in 12 hours make 2-minute buckets, each one 10 and one 30.
+    to = div(System.os_time(:second), 120) * 120 - 120
+    from = to - 12 * 3_600
+
+    History.write(Lookback, metric(@metric), %{}, 60, from..(to - 60), fn t ->
+      row(1_000, if(rem(div(t, 60), 2) == 0, do: 10.0, else: 30.0)).(t)
+    end)
+
+    {:ok, %{series: [all | _]}} =
+      Lookback.query(@metric, from: DateTime.from_unix!(from), to: DateTime.from_unix!(to))
+
+    assert %{mean: 30.0, peak: 30.0} = all.measures.p99
+  end
 end

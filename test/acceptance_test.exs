@@ -298,6 +298,40 @@ defmodule Lookback.AcceptanceTest do
     assert ["all", "/busy", "/new", "/slow" | _] = Enum.map(cmp.series, & &1.label)
   end
 
+  test "a toggle at 30d keeps the 10-minute rows" do
+    now = System.os_time(:second)
+
+    metric =
+      Enum.find(
+        Lookback.Metrics.default(),
+        &(&1.name == [:phoenix, :router_dispatch, :stop, :duration])
+      )
+
+    row = fn _ ->
+      %{
+        count: 600,
+        sum: 6_000.0,
+        min: 1.0,
+        max: 90.0,
+        p50: 10.0,
+        p90: 15.0,
+        p99: 40.0,
+        p999: 80.0
+      }
+    end
+
+    History.write(Lookback, metric, %{}, @hour, (now - 40 * @day)..now, row)
+    History.write(Lookback, metric, %{}, 600, (now - 30 * @day)..now, row)
+    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=30d")
+    assert_push_event view, "lookback:data", %{id: @chart, tier: 600}
+
+    # The 10-minute tier spans exactly 30 days, so a window drawn a second ago
+    # no longer fits it.
+    Process.sleep(1_100)
+    view |> element("button", "marks") |> render_click()
+    assert_push_event view, "lookback:data", %{id: @chart, tier: 600}
+  end
+
   test "marker kinds toggle off and on" do
     Lookback.mark("load test")
     :sys.get_state(Lookback.Flusher.name(Lookback))
