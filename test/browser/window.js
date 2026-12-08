@@ -51,8 +51,8 @@ const { chromium } = require("playwright");
   await page.dblclick(`${sel} .u-over`);
   await settle();
   const back = { label: await label(), url: page.url() };
-  // Past the plot's right edge: the selection stops there.
-  await drag(0.5, 1.1);
+  // A few pixels short of the plot's right edge, as a hand drag ends.
+  await drag(0.5, 0.99);
   const edge = { label: await label(), url: page.url() };
 
   // Positions of the charts in every frame while the tab, seen before, loads again.
