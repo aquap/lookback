@@ -157,8 +157,7 @@ defmodule Lookback.Page do
 
   def handle_event("lookback:series", %{"chart" => id} = params, socket) do
     socket = update(socket, :selected, &Map.put(&1, id, Map.get(params, "labels", [])))
-    {from, to} = socket.assigns.window
-    {:noreply, push_charts(socket, from, to, System.os_time(:second), id)}
+    {:noreply, redraw(socket, id)}
   end
 
   # A measure for one series, or without a label for every series on the chart.
@@ -171,8 +170,7 @@ defmodule Lookback.Page do
 
     socket = update(socket, :measures, &Map.put(&1, id, picks))
 
-    {from, to} = socket.assigns.window
-    {:noreply, push_charts(socket, from, to, System.os_time(:second), id)}
+    {:noreply, redraw(socket, id)}
   end
 
   def handle_event("lookback:markers", %{"kind" => kind}, socket) do
@@ -181,8 +179,22 @@ defmodule Lookback.Page do
     socket =
       assign(socket, markers: if(kind in markers, do: markers -- [kind], else: [kind | markers]))
 
+    {:noreply, redraw(socket)}
+  end
+
+  # A range view is redrawn ending now: its finest tier may span exactly the
+  # range (10-minute rows for 30 days), so the window drawn a moment ago no
+  # longer fits that tier. A zoomed view keeps its window.
+  defp redraw(socket, only \\ nil)
+
+  defp redraw(%{assigns: %{zoom: nil}} = socket, only) do
+    now = System.os_time(:second)
+    push_charts(socket, now - Map.new(@ranges)[socket.assigns.range], now, now, only)
+  end
+
+  defp redraw(socket, only) do
     {from, to} = socket.assigns.window
-    {:noreply, push_charts(socket, from, to, System.os_time(:second))}
+    push_charts(socket, from, to, System.os_time(:second), only)
   end
 
   # A pick on one chart redraws only that chart; reading every chart made each

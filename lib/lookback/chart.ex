@@ -90,6 +90,9 @@ defmodule Lookback.Chart do
     %{
       tier: step,
       start: from,
+      # Each display bucket is a low and a high value unless it is one row.
+      # `step` alone cannot say so: a bucket two rows wide has step == tier.
+      paired: width != step,
       step: if(width == step, do: step, else: div(width, 2)),
       kind: kind,
       columns: columns(kind),
@@ -386,7 +389,7 @@ defmodule Lookback.Chart do
   def compared(config, headers, from, to, now, shift, opts \\ []) do
     opts = [tier_from: from - shift] ++ opts
     main = payload(config, headers, from, to, now, opts)
-    width = if main.step == main.tier, do: main.step, else: 2 * main.step
+    width = if main.paired, do: 2 * main.step, else: main.step
     shift = max(1, round(shift / width)) * width
     old = payload(config, headers, main.start - shift, to - shift, now, opts)
     Map.put(main, :compare, %{label: nil, shift: shift, series: old.series})
@@ -401,7 +404,7 @@ defmodule Lookback.Chart do
   """
   def rank(payload, col) do
     old = Map.new((payload[:compare] || %{series: []}).series, &{&1.label, &1})
-    col = {col, payload.step != payload.tier}
+    col = {col, payload.paired}
 
     payload.series
     |> Enum.map(fn s ->

@@ -132,6 +132,7 @@ defmodule Lookback.ChartTest do
         kind: :counter,
         step: 60,
         tier: 60,
+        paired: false,
         columns: [:count],
         series:
           [series("all", %{}, 60, %{count: [60]})] ++
@@ -146,7 +147,7 @@ defmodule Lookback.ChartTest do
     end
 
     test "series with equal totals rank by label, whatever order they arrive in" do
-      p = %{kind: :counter, step: 60, tier: 60, columns: [:count]}
+      p = %{kind: :counter, step: 60, tier: 60, paired: false, columns: [:count]}
       [a, b] = [series("/a", %{}, 0, %{count: [0]}), series("/b", %{}, 0, %{count: [0]})]
       assert {_, ["/a", "/b"]} = Chart.choose(Map.put(p, :series, [b, a]), nil, "none")
     end
