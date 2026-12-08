@@ -158,7 +158,7 @@ defmodule Lookback.Page do
   def handle_event("lookback:series", %{"chart" => id} = params, socket) do
     socket = update(socket, :selected, &Map.put(&1, id, Map.get(params, "labels", [])))
     {from, to} = socket.assigns.window
-    {:noreply, push_charts(socket, from, to, System.os_time(:second))}
+    {:noreply, push_charts(socket, from, to, System.os_time(:second), id)}
   end
 
   # A measure for one series, or without a label for every series on the chart.
@@ -172,7 +172,7 @@ defmodule Lookback.Page do
     socket = update(socket, :measures, &Map.put(&1, id, picks))
 
     {from, to} = socket.assigns.window
-    {:noreply, push_charts(socket, from, to, System.os_time(:second))}
+    {:noreply, push_charts(socket, from, to, System.os_time(:second), id)}
   end
 
   def handle_event("lookback:markers", %{"kind" => kind}, socket) do
@@ -185,8 +185,13 @@ defmodule Lookback.Page do
     {:noreply, push_charts(socket, from, to, System.os_time(:second))}
   end
 
-  defp push_charts(%{assigns: %{group: {_, metrics}}} = socket, from, to, now) do
+  # A pick on one chart redraws only that chart; reading every chart made each
+  # click slow, and a slow reply undid the clicks made after it.
+  defp push_charts(socket, from, to, now, only \\ nil)
+
+  defp push_charts(%{assigns: %{group: {_, metrics}}} = socket, from, to, now, only) do
     socket = assign(socket, window: {from, to})
+    metrics = if only, do: Enum.filter(metrics, &(chart_id(&1) == only)), else: metrics
 
     headers =
       Enum.group_by(call(socket, Lookback, :headers, [socket.assigns.lookback]), & &1.name)
@@ -242,16 +247,17 @@ defmodule Lookback.Page do
         nil ->
           push_event(socket, "lookback:data", %{id: id, empty: %{since: nil}})
 
-        payload ->
+        all ->
           {payload, ranked} =
-            payload
+            all
             |> Chart.share(Lookback.Metrics.share(metric), counts)
             |> Chart.choose(socket.assigns.selected[id], socket.assigns.compare)
 
+          # The table offers every series while fewer than two are ticked.
           payload =
             payload
             |> Chart.scale(metric.unit)
-            |> Chart.measure(Map.get(socket.assigns.measures, id, %{}))
+            |> Chart.measure(Map.get(socket.assigns.measures, id, %{}), length(ranked))
             |> time_total()
 
           push_event(
@@ -263,14 +269,15 @@ defmodule Lookback.Page do
               markers: markers,
               copying: Enum.any?(series.(metric), &MapSet.member?(copying, &1.id)),
               zone: zone(socket.assigns.config),
-              empty: empty(payload, series.(metric))
+              # Empty only when no series has values, not just the ticked ones.
+              empty: empty(all, series.(metric))
             })
           )
       end
     end)
   end
 
-  defp push_charts(socket, _from, _to, _now), do: socket
+  defp push_charts(socket, _from, _to, _now, _only), do: socket
 
   # The total of a time distribution is time spent.
   defp time_total(%{rank: "by total", unit: unit} = payload) when unit in ["µs", "ms", "s"],

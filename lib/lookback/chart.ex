@@ -407,7 +407,10 @@ defmodule Lookback.Chart do
     |> Enum.map(fn s ->
       Map.put(s, :change, if(payload[:compare], do: change(payload.kind, s, old[s.label], col)))
     end)
-    |> Enum.sort_by(&{&1.label != "all", rank_change(&1.change), -total(payload.kind, &1, col)})
+    # Ties go by label, so rows with equal totals keep their order across refreshes.
+    |> Enum.sort_by(
+      &{&1.label != "all", rank_change(&1.change), -total(payload.kind, &1, col), &1.label}
+    )
   end
 
   def rank_name(payload, compare) do
@@ -554,9 +557,13 @@ defmodule Lookback.Chart do
   With several series each row keeps one measure: from `chosen` (label, or
   `"*"` for all, to measure name), else the kind's default. A measure a series
   has no value for in the window is unavailable for it; a series with values
-  in other measures but none in its chosen one is sparse.
+  in other measures but none in its chosen one is sparse. `choices` is the
+  number of series the chart could show, when only some are chosen.
   """
-  def measure(%{series: [_, _ | _], columns: [_, _ | _] = columns} = payload, chosen) do
+  def measure(payload, chosen, choices \\ 0)
+
+  def measure(%{series: series, columns: [_, _ | _] = columns} = payload, chosen, choices)
+      when length(series) > 1 or choices > 1 do
     default = @default_measure[payload.kind]
     has? = fn s, c -> Enum.any?(s.cols[c], &(&1 != nil)) end
 
@@ -590,7 +597,7 @@ defmodule Lookback.Chart do
     |> then(fn p -> if p[:compare], do: update_in(p.compare.series, keep), else: p end)
   end
 
-  def measure(payload, _chosen), do: payload
+  def measure(payload, _chosen, _choices), do: payload
 
   @doc """
   The longest window a compare can use: the compared window, `shift` seconds
