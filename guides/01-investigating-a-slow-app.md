@@ -24,7 +24,7 @@ Chart: `phoenix.router_dispatch.stop.duration` (latency per route) on the **phoe
 
 The slower route's line sits well above its faded week-ago line, while the "all" line barely moves. That second part catches people out. In a test with a route carrying a fifth of the traffic, its p99 tripled and the "all" p99 moved by about 1%, because the overall figure is dominated by routes that were always slow. Looking only at the endpoint chart, or at "all", is how a regression on a busy route goes unnoticed for a week.
 
-A release marker at the point where the line rises is the likely suspect, though not always the culprit. Hover over it for the release identifier and the time; clicking it centres the chart on the release.
+A release marker at the point where the line rises is the likely suspect, though not always the culprit. Hover over it for the release identifier and the time; clicking it centres the chart on the release. A boot that only updated dependencies or OTP gets its own dash-dot deps or OTP marker instead, labelled with what changed.
 
 Without compare, the table ranks routes by total time spent in them over the window. A route that serves 50,000 requests at 40 ms ranks above one that serves five requests at 2 seconds, which is generally the right order for deciding where time goes.
 

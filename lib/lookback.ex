@@ -326,7 +326,11 @@ defmodule Lookback do
   end
 
   @doc """
-  Records a manual marker, drawn on every chart. Returns `:ok`.
+  Records a manual marker, drawn as an amber line on every chart with its own
+  toolbar button. Returns `:ok`. Use it for changes Lookback cannot detect,
+  such as a load test or a feature flag change:
+
+      Lookback.mark("checkout flag on", %{flag: :new_checkout})
 
   `label` is cut to 200 bytes. `data` is a map kept with the marker. Atoms in
   it other than `true`, `false` and `nil` are stored as strings, because an
