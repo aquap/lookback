@@ -23,8 +23,9 @@ defmodule Lookback do
 
   Series come ranked by change against the same window a week earlier,
   which keeps weekday and time of day aligned; `change` is relative, or
-  `:new` when the earlier value was zero. Release markers are in
-  `markers`.
+  `:new` when the earlier value was zero. Markers are in `markers`, each
+  of kind `:deploy` (a release), `:deps`, `:otp`, `:restart`, `:migration`
+  or `:mark`.
 
   How many requests failed, and how many in all?
 

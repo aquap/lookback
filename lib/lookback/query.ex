@@ -7,7 +7,7 @@ defmodule Lookback.Query do
   alias Lookback.{Chart, Events, Store}
 
   @shifts %{previous: :window, week: 7 * 86_400, year: 364 * 86_400}
-  @markers [:deploy, :restart, :migration, :mark]
+  @markers [:deploy, :deps, :otp, :restart, :migration, :mark]
 
   def run(metric, opts) do
     now = System.os_time(:second)

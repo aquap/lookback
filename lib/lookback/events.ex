@@ -9,7 +9,7 @@ defmodule Lookback.Events do
   @magic "LKBE"
   @version 1
 
-  @kinds [boot: 1, deploy: 2, restart: 3, migration: 4, mark: 5, warning: 6]
+  @kinds [boot: 1, deploy: 2, restart: 3, migration: 4, mark: 5, warning: 6, deps: 7, otp: 8]
 
   def path(dir), do: Path.join(dir, "events.log")
 
@@ -122,21 +122,33 @@ defmodule Lookback.Events do
   end
 
   @doc """
-  SHA-256 over the sorted `{module, md5}` of every module in `app`, the name
-  and version of every loaded application, and the OTP release, so that a
-  dependency or OTP upgrade changes it too. Only the host's own modules are
-  hashed: reading a module's checksum loads it, which under `mix run` would
-  load every dependency module.
+  What a boot is compared on: `fingerprint`, a SHA-256 over the sorted `{module,
+  md5}` of the host's own modules; `apps`, the sorted name and version of every
+  other loaded application; and the OTP release and erts version. Only the
+  host's modules are hashed: reading a module's checksum loads it, which under
+  `mix run` would load every dependency module. Names are strings, so a later
+  boot without that application can still read the record.
   """
-  def fingerprint(app) do
+  def parts(app) do
     modules = Application.spec(app, :modules) || []
-    apps = for {name, _, vsn} <- Application.loaded_applications(), do: {name, vsn}
 
-    {Enum.sort(Enum.map(modules, &{&1, md5(&1)})), Enum.sort(apps),
-     :erlang.system_info(:otp_release)}
-    |> :erlang.term_to_binary()
-    |> then(&:crypto.hash(:sha256, &1))
-    |> Base.encode16(case: :lower)
+    fingerprint =
+      Enum.sort(Enum.map(modules, &{&1, md5(&1)}))
+      |> :erlang.term_to_binary()
+      |> then(&:crypto.hash(:sha256, &1))
+      |> Base.encode16(case: :lower)
+
+    apps =
+      for {name, _, vsn} <- Application.loaded_applications(),
+          name != app,
+          do: {"#{name}", "#{vsn}"}
+
+    %{
+      fingerprint: fingerprint,
+      apps: Enum.sort(apps),
+      otp: "#{:erlang.system_info(:otp_release)}",
+      erts: "#{:erlang.system_info(:version)}"
+    }
   end
 
   defp md5(module) do
@@ -146,39 +158,93 @@ defmodule Lookback.Events do
   end
 
   @doc """
-  The events to append at boot, given the log so far. A boot is a release
-  when the fingerprint or the host's `:release` value differs from the
-  previous boot's, else a restart.
+  The events to append at boot, given the log so far: the boot, and one of a
+  release, an OTP update, a dependency update or a restart. A release is a new
+  `:release` value or app version, or changed code with the same applications
+  and OTP: a dependency's macros and a new OTP compiler change the host's
+  module checksums too, so changed code alongside them is put down to them. A
+  previous boot recorded before the parts were kept separately is compared on
+  `:release` alone; anything else counts as a dependency update, since
+  Lookback itself changed.
   """
-  def boot_events(log, fingerprint, vsn, release, now, extra \\ %{}) do
-    boot = {now, :boot, Map.merge(extra, %{fingerprint: fingerprint, release: release})}
+  def boot_events(log, parts, vsn, release, now, extra \\ %{}) do
+    current = Map.merge(parts, %{vsn: vsn, release: release})
+    boot = {now, :boot, Map.merge(extra, current)}
 
     case log |> Enum.filter(&match?({_, :boot, _}, &1)) |> List.last() do
-      nil ->
-        [boot]
-
-      {_, :boot, previous} ->
-        if previous[:fingerprint] == fingerprint and previous[:release] == release,
-          do: [boot, {now, :restart, %{}}],
-          else: [
-            boot,
-            {now, :deploy,
-             Map.merge(extra, %{fingerprint: fingerprint, vsn: vsn, release: release})}
-          ]
+      nil -> [boot]
+      {_, :boot, previous} -> [boot, change(previous, current, extra, now)]
     end
   end
 
-  @doc "A marker's label: `release <vsn> <id>`, `migration <version>`, a mark's text."
+  defp change(%{apps: _} = previous, current, extra, now) do
+    changes = changes(previous.apps, current.apps)
+    otp? = {previous[:otp], previous[:erts]} != {current.otp, current.erts}
+
+    release? =
+      previous[:release] != current.release or previous[:vsn] != current.vsn or
+        (previous[:fingerprint] != current.fingerprint and changes == [] and not otp?)
+
+    cond do
+      release? ->
+        {now, :deploy, Map.merge(extra, release_data(current, changes))}
+
+      otp? ->
+        {now, :otp,
+         %{otp: current.otp, erts: current.erts, from: previous[:erts], changes: changes}}
+
+      changes != [] ->
+        {now, :deps, %{changes: changes}}
+
+      true ->
+        {now, :restart, %{}}
+    end
+  end
+
+  defp change(previous, current, extra, now) do
+    if previous[:release] != current.release,
+      do: {now, :deploy, Map.merge(extra, release_data(current, nil))},
+      else: {now, :deps, %{changes: nil}}
+  end
+
+  defp release_data(current, changes),
+    do: %{
+      fingerprint: current.fingerprint,
+      vsn: current.vsn,
+      release: current.release,
+      changes: changes
+    }
+
+  # {name, from, to}, with nil for an application added or removed.
+  defp changes(before, now) do
+    before = Map.new(before)
+    now = Map.new(now)
+
+    for name <- Enum.sort(Enum.uniq(Map.keys(before) ++ Map.keys(now))),
+        before[name] != now[name],
+        do: {name, before[name], now[name]}
+  end
+
+  @doc "A marker's label: `release <vsn> <id>`, `deps <names>`, `OTP <release>`, `migration <version>`, a mark's text."
   # A release is named by the host's :release value, else by its fingerprint.
   # A release's commit when known; a fingerprint stays in the detail, since it is not a commit.
   def label(:deploy, data),
     do: String.trim("release #{data[:vsn]} #{String.slice(data[:release] || "", 0, 7)}")
 
+  def label(:deps, %{changes: [_ | _] = changes}) do
+    {first, rest} = Enum.split(changes, 2)
+    more = if rest == [], do: "", else: " +#{length(rest)}"
+    "deps #{Enum.map_join(first, ", ", &elem(&1, 0))}#{more}"
+  end
+
+  def label(:deps, _data), do: "deps"
+  def label(:otp, data), do: "OTP #{data[:otp]}"
   def label(:restart, _data), do: "restart"
   def label(:migration, data), do: "migration #{data[:version]}"
   def label(:mark, data), do: data[:label]
 
-  # The full release value (or the fingerprint's start) and the pool sizes.
+  # The full release value (or the fingerprint's start), the changed
+  # applications and the pool sizes.
   def detail(:deploy, data) do
     id =
       case data do
@@ -188,8 +254,16 @@ defmodule Lookback.Events do
       end
 
     pools = for {repo, size} <- Map.get(data, :pool_sizes, %{}), do: "#{repo} pool #{size}"
-    Enum.join(Enum.reject([id | pools], &is_nil/1), " · ")
+    join([id, describe(data[:changes]) | pools])
   end
+
+  def detail(:otp, data),
+    do: join(["erts #{data[:from]} to #{data[:erts]}", describe(data[:changes])])
+
+  def detail(:deps, %{changes: nil}),
+    do: "the earlier boot did not record which applications changed"
+
+  def detail(:deps, data), do: describe(data[:changes])
 
   # A mark's data as `key value` pairs, cut to 200 bytes like its label.
   def detail(:mark, data) do
@@ -208,4 +282,22 @@ defmodule Lookback.Events do
   end
 
   def detail(_kind, _data), do: nil
+
+  defp join(parts), do: parts |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join(" · ")
+
+  # At most five changes, then a count of the rest.
+  defp describe(nil), do: nil
+
+  defp describe(changes) do
+    {shown, rest} = Enum.split(changes, 5)
+
+    text =
+      Enum.map_join(shown, ", ", fn
+        {name, nil, to} -> "#{name} #{to} added"
+        {name, from, nil} -> "#{name} #{from} removed"
+        {name, from, to} -> "#{name} #{from} to #{to}"
+      end)
+
+    if rest == [], do: text, else: "#{text} and #{length(rest)} more"
+  end
 end
