@@ -410,25 +410,18 @@ defmodule Lookback.AcceptanceTest do
     assert render(reloaded) =~ ~r/href="[^"]*hide=mark/
   end
 
-  test "double-click steps back through zooms, then to the range; a marker click turns compare off" do
+  # The browser keeps the zooms a double-click steps back through (browser
+  # test); with none left, the server goes from a custom window to the range.
+  test "back from a custom window goes to the default range; a marker click turns compare off" do
+    now = System.os_time(:second)
+
     {:ok, view, _html} =
-      live(build_conn(), "/dashboard/lookback?nav=phoenix&range=24h&compare=week")
+      live(
+        build_conn(),
+        "/dashboard/lookback?nav=phoenix&from=#{now - 7_200}&to=#{now}&compare=week"
+      )
 
     assert_push_event view, "lookback:data", %{id: @chart}
-    now = System.os_time(:second)
-    first = {now - 6 * 3_600, now - 3_600}
-
-    for {from, to} <- [first, {now - 4 * 3_600, now - 3 * 3_600}] do
-      render_hook(view, "lookback:zoom", %{"from" => from, "to" => to})
-      assert_patch(view)
-      assert_push_event view, "lookback:data", %{id: @chart}
-    end
-
-    render_hook(view, "lookback:back", %{})
-    assert_patch(view)
-    assert_push_event view, "lookback:data", %{id: @chart, start: start, step: step}
-    assert abs(start - elem(first, 0)) <= 2 * step
-
     render_hook(view, "lookback:back", %{})
     assert assert_patch(view) =~ "range=24h"
     assert_push_event view, "lookback:data", %{id: @chart, start: start}
@@ -438,6 +431,20 @@ defmodule Lookback.AcceptanceTest do
     assert assert_patch(view) =~ "compare=none"
     assert_push_event view, "lookback:data", %{id: @chart} = centred
     refute Map.has_key?(centred, :compare)
+  end
+
+  test "series and measure picks kept by the browser come back on mount" do
+    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=1h")
+    assert_push_event view, "lookback:data", %{id: @chart}
+
+    render_hook(view, "lookback:restore", %{
+      "chart" => @chart,
+      "labels" => ["all"],
+      "measures" => %{"*" => "p50"}
+    })
+
+    assert_push_event view, "lookback:data", %{id: @chart} = restored
+    assert Enum.all?(restored.series, &(&1.label == "all"))
   end
 
   # Switches a chart with several series to p50 and returns the redrawn payload;

@@ -85,8 +85,7 @@ defmodule Lookback.Page do
        uplot_css: @uplot_css,
        selected: %{},
        measures: %{},
-       markers: Enum.map(@marker_kinds, &elem(&1, 0)),
-       zooms: []
+       markers: Enum.map(@marker_kinds, &elem(&1, 0))
      )}
   end
 
@@ -106,8 +105,6 @@ defmodule Lookback.Page do
         group: group,
         markers: Enum.map(@marker_kinds, &elem(&1, 0)) -- String.split(params["hide"] || "", ","),
         compare: compare(socket.assigns.config, params["compare"], seconds(view)),
-        # A preset clears the zooms a double-click steps back through.
-        zooms: if(match?({:range, _}, view), do: [], else: socket.assigns.zooms),
         warnings:
           if(socket.assigns.config,
             do: call(socket, Lookback, :warnings, [socket.assigns.lookback]),
@@ -146,7 +143,7 @@ defmodule Lookback.Page do
   end
 
   @impl true
-  # Each zoom remembers the view it replaced. A selection reaching the right
+  # The browser keeps the views a double-click steps back to. A selection reaching the right
   # edge of a view that ends now keeps following the latest data, at its width.
   # A click on a marker centres the window on it and turns compare off.
   def handle_event("lookback:zoom", %{"from" => from, "to" => to} = params, socket)
@@ -157,22 +154,28 @@ defmodule Lookback.Page do
         else: {:fixed, from, to}
 
     compare = if params["centre"], do: "none", else: socket.assigns.compare
-    socket = assign(socket, zooms: [socket.assigns.view | socket.assigns.zooms])
     {:noreply, push_patch(socket, to: path(socket, view, compare))}
   end
 
   # Double-click: back to the previous view, or from a custom window opened
   # from an address to the default range.
-  def handle_event("lookback:back", _params, socket) do
-    case {socket.assigns.zooms, socket.assigns.view} do
-      {[], {:range, _}} ->
-        {:noreply, socket}
+  def handle_event("lookback:back", _params, %{assigns: %{view: {:range, _}}} = socket),
+    do: {:noreply, socket}
 
-      {zooms, _} ->
-        [view | rest] = if zooms == [], do: [{:range, @default_range}], else: zooms
-        socket = assign(socket, zooms: rest)
-        {:noreply, push_patch(socket, to: path(socket, view, socket.assigns.compare))}
-    end
+  def handle_event("lookback:back", _params, socket),
+    do:
+      {:noreply,
+       push_patch(socket, to: path(socket, {:range, @default_range}, socket.assigns.compare))}
+
+  # Series ticked and measures picked on a chart, kept by the browser, come
+  # back when the page mounts.
+  def handle_event("lookback:restore", %{"chart" => id} = params, socket) do
+    socket =
+      socket
+      |> update(:selected, &Map.put(&1, id, params["labels"]))
+      |> update(:measures, &Map.put(&1, id, params["measures"] || %{}))
+
+    {:noreply, if(Map.has_key?(socket.assigns, :view), do: redraw(socket, id), else: socket)}
   end
 
   def handle_event("lookback:series", %{"chart" => id} = params, socket) do
@@ -515,6 +518,8 @@ defmodule Lookback.Page do
       {@uplot_css}
       .lookback-markers { flex: 1 1 0; min-width: 16rem; }
       .lookback-window-row { height: 2.25rem; padding-top: 0.25rem; }
+      .lookback-chart:not(:has(.lookback-drawn)) { min-height: 350px; }
+      .lookback-card:not(:has(.lookback-drawn)) { visibility: hidden; }
     </style>
     {hook_script(".LookbackChart", :chart_js)}
     {hook_script(".LookbackWindow", :window_js)}
@@ -595,10 +600,12 @@ defmodule Lookback.Page do
         </div>
       </div>
     </div>
-    <div :for={metric <- (@group && elem(@group, 1)) || []} class="mb-4">
+    <%!-- A card is hidden until its chart is drawn, so cards appear together, in place. --%>
+    <div :for={metric <- (@group && elem(@group, 1)) || []} class="lookback-card mb-4">
       <.card inner_title={title(metric)}>
         <div
           id={chart_id(metric)}
+          class="lookback-chart"
           phx-hook=".LookbackChart"
           phx-update="ignore"
         >
