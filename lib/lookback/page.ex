@@ -49,6 +49,8 @@ defmodule Lookback.Page do
   # Marker kinds, each a toolbar toggle, all on by default.
   @marker_kinds [
     {"deploy", "releases"},
+    {"deps", "deps updates"},
+    {"otp", "OTP updates"},
     {"restart", "restarts"},
     {"migration", "migrations"},
     {"mark", "marks"}

@@ -336,7 +336,7 @@ defmodule Lookback.Flusher do
       state,
       Events.boot_events(
         log,
-        Events.fingerprint(app),
+        Events.parts(app),
         vsn,
         state.config.release,
         System.os_time(:second),
