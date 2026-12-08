@@ -259,6 +259,32 @@ defmodule Lookback.BrowserTest do
     assert d["heading"] =~ "not recording"
   end
 
+  test "a range change redraws the grey shading for the new window" do
+    import Telemetry.Metrics
+    stop_supervised!(TestApp.Telemetry)
+    metric = summary("test.op.duration")
+
+    start_supervised!(
+      {TestApp.Telemetry,
+       otp_app: :lookback, ticker: false, host_metrics: false, metrics: [metric]}
+    )
+
+    # Recorded from 50 to 20 minutes ago; not recording before or since.
+    now = System.os_time(:second)
+    row = fn t -> %{count: 10, sum: 50.0 + rem(t, 7), min: 1.0, max: 9.0} end
+    History.write(Lookback, metric, %{}, 60, (now - 50 * 60)..(now - 20 * 60), row)
+
+    script = Path.expand("browser/shading.js", __DIR__)
+    url = "http://localhost:4123/dashboard/lookback?nav=test"
+    {out, 0} = System.cmd("node", [script, url, "test-op-duration"])
+    assert %{"hour" => hour, "clicked" => clicked, "fresh" => fresh} = Jason.decode!(out)
+
+    # The clear span is half the 1h chart and a twelfth of the 6h one.
+    assert hour =~ ~r/^g+[.g]+g+$/
+    assert fresh =~ ~r/^g{150,}[.g]*\.{5,}[.g]*g+$/
+    assert clicked == fresh
+  end
+
   defp chart(query) do
     script = Path.expand("browser/chart.js", __DIR__)
     url = "http://localhost:4123/dashboard/lookback?nav=phoenix&" <> query
