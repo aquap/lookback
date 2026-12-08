@@ -85,8 +85,7 @@ defmodule Lookback.Page do
        uplot_css: @uplot_css,
        selected: %{},
        measures: %{},
-       markers: Enum.map(@marker_kinds, &elem(&1, 0)),
-       zooms: []
+       markers: Enum.map(@marker_kinds, &elem(&1, 0))
      )}
   end
 
@@ -104,9 +103,8 @@ defmodule Lookback.Page do
       assign(socket,
         view: view,
         group: group,
+        markers: Enum.map(@marker_kinds, &elem(&1, 0)) -- String.split(params["hide"] || "", ","),
         compare: compare(socket.assigns.config, params["compare"], seconds(view)),
-        # A preset clears the zooms a double-click steps back through.
-        zooms: if(match?({:range, _}, view), do: [], else: socket.assigns.zooms),
         warnings:
           if(socket.assigns.config,
             do: call(socket, Lookback, :warnings, [socket.assigns.lookback]),
@@ -145,7 +143,7 @@ defmodule Lookback.Page do
   end
 
   @impl true
-  # Each zoom remembers the view it replaced. A selection reaching the right
+  # The browser keeps the views a double-click steps back to. A selection reaching the right
   # edge of a view that ends now keeps following the latest data, at its width.
   # A click on a marker centres the window on it and turns compare off.
   def handle_event("lookback:zoom", %{"from" => from, "to" => to} = params, socket)
@@ -156,22 +154,28 @@ defmodule Lookback.Page do
         else: {:fixed, from, to}
 
     compare = if params["centre"], do: "none", else: socket.assigns.compare
-    socket = assign(socket, zooms: [socket.assigns.view | socket.assigns.zooms])
     {:noreply, push_patch(socket, to: path(socket, view, compare))}
   end
 
   # Double-click: back to the previous view, or from a custom window opened
   # from an address to the default range.
-  def handle_event("lookback:back", _params, socket) do
-    case {socket.assigns.zooms, socket.assigns.view} do
-      {[], {:range, _}} ->
-        {:noreply, socket}
+  def handle_event("lookback:back", _params, %{assigns: %{view: {:range, _}}} = socket),
+    do: {:noreply, socket}
 
-      {zooms, _} ->
-        [view | rest] = if zooms == [], do: [{:range, @default_range}], else: zooms
-        socket = assign(socket, zooms: rest)
-        {:noreply, push_patch(socket, to: path(socket, view, socket.assigns.compare))}
-    end
+  def handle_event("lookback:back", _params, socket),
+    do:
+      {:noreply,
+       push_patch(socket, to: path(socket, {:range, @default_range}, socket.assigns.compare))}
+
+  # Series ticked and measures picked on a chart, kept by the browser, come
+  # back when the page mounts.
+  def handle_event("lookback:restore", %{"chart" => id} = params, socket) do
+    socket =
+      socket
+      |> update(:selected, &Map.put(&1, id, params["labels"]))
+      |> update(:measures, &Map.put(&1, id, params["measures"] || %{}))
+
+    {:noreply, if(Map.has_key?(socket.assigns, :view), do: redraw(socket, id), else: socket)}
   end
 
   def handle_event("lookback:series", %{"chart" => id} = params, socket) do
@@ -192,19 +196,20 @@ defmodule Lookback.Page do
     {:noreply, redraw(socket, id)}
   end
 
+  # Marker kinds turned off are kept in the address, so a reload keeps them.
   def handle_event("lookback:markers", %{"kind" => kind}, socket) do
     markers = socket.assigns.markers
 
     socket =
       assign(socket, markers: if(kind in markers, do: markers -- [kind], else: [kind | markers]))
 
-    {:noreply, redraw(socket)}
+    {:noreply, push_patch(socket, to: path(socket, socket.assigns.view, socket.assigns.compare))}
   end
 
   # A view ending now is redrawn ending now: its finest tier may span exactly
   # the range (10-minute rows for 30 days), so the window drawn a moment ago no
   # longer fits that tier. A fixed window stays as it is.
-  defp redraw(socket, only \\ nil) do
+  defp redraw(socket, only) do
     now = System.os_time(:second)
     {from, to} = window(socket.assigns.view, now)
     push_charts(socket, from, to, now, only)
@@ -250,8 +255,10 @@ defmodule Lookback.Page do
   defp view_params({:fixed, from, to}), do: [from: from, to: to]
 
   # The page's address for a view; params of the view it replaces are dropped.
-  defp path(%{socket: socket, page: page, group: {nav, _}}, view, compare) do
-    params = [nav: nav] ++ view_params(view) ++ [compare: compare]
+  defp path(%{socket: socket, page: page, group: {nav, _}} = assigns, view, compare) do
+    hidden = Enum.map(@marker_kinds, &elem(&1, 0)) -- assigns.markers
+    hide = if hidden == [], do: [], else: [hide: Enum.join(hidden, ",")]
+    params = [nav: nav] ++ view_params(view) ++ [compare: compare] ++ hide
     live_dashboard_path(socket, %{page | params: %{}}, params)
   end
 
@@ -510,6 +517,9 @@ defmodule Lookback.Page do
     <style nonce={@csp_nonces.style}>
       {@uplot_css}
       .lookback-markers { flex: 1 1 0; min-width: 16rem; }
+      .lookback-window-row { height: 2.25rem; padding-top: 0.25rem; }
+      .lookback-chart:not(:has(.lookback-drawn)) { min-height: 350px; }
+      .lookback-card:not(:has(.lookback-drawn)) { visibility: hidden; }
     </style>
     {hook_script(".LookbackChart", :chart_js)}
     {hook_script(".LookbackWindow", :window_js)}
@@ -528,7 +538,7 @@ defmodule Lookback.Page do
       :if={@groups != []}
       id="lookback-nav"
       page={@page}
-      extra_params={["range", "last", "from", "to", "compare"]}
+      extra_params={["range", "last", "from", "to", "compare", "hide"]}
     >
       <:item :for={{name, _metrics} <- @groups} name={name} label={nav_label(name)}></:item>
     </.live_nav_bar>
@@ -544,16 +554,19 @@ defmodule Lookback.Page do
             }
           >{range}</.link>
         </div>
-        <%!-- A custom window, from a drag or a marker click, gets a button under the ranges. --%>
-        <span
-          :if={!match?({:range, _}, @view)}
-          id="lookback-window"
-          phx-hook=".LookbackWindow"
-          class="btn btn-primary btn-sm mt-1 mb-1"
-          title="Double-click a chart to go back"
-          data-zone={zone(@config)}
-          {window_data(@view)}
-        ></span>
+        <%!-- A custom window, from a drag or a marker click, gets a button under the ranges.
+             The row keeps its height without one, so charts do not move under the pointer. --%>
+        <div class="lookback-window-row">
+          <span
+            :if={!match?({:range, _}, @view)}
+            id="lookback-window"
+            phx-hook=".LookbackWindow"
+            class="btn btn-primary btn-sm"
+            title="Double-click a chart to go back"
+            data-zone={zone(@config)}
+            {window_data(@view)}
+          ></span>
+        </div>
       </div>
       <div class="text-nowrap ml-3">
         <span class="small">compare</span>
@@ -587,10 +600,12 @@ defmodule Lookback.Page do
         </div>
       </div>
     </div>
-    <div :for={metric <- (@group && elem(@group, 1)) || []} class="mb-4">
+    <%!-- A card is hidden until its chart is drawn, so cards appear together, in place. --%>
+    <div :for={metric <- (@group && elem(@group, 1)) || []} class="lookback-card mb-4">
       <.card inner_title={title(metric)}>
         <div
           id={chart_id(metric)}
+          class="lookback-chart"
           phx-hook=".LookbackChart"
           phx-update="ignore"
         >

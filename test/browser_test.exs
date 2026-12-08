@@ -333,8 +333,27 @@ defmodule Lookback.BrowserTest do
     assert result["back"]["url"] =~ "range=6h"
     assert result["edge"]["label"] =~ ~r/^\d+ hours? ago – now$/
     assert result["edge"]["url"] =~ ~r/last=\d+/
-    # Cards keep their place while a tab seen before loads.
+
+    # Ends at or past the right edge follow now; an end past the left edge is
+    # the window's start. No drag moves the chart on the page.
+    drags = result["drags"]
+    for d <- ~w(flick nearEdge short), do: assert(drags[d]["url"] =~ ~r/last=\d+/, d)
+    assert drags["left"]["url"] =~ ~r/from=\d+.*to=\d+/
+    assert Enum.all?(Map.values(drags), &(&1["moved"] == 0))
+    # Cards keep their place while a tab seen before loads, and on a first
+    # visit no visible card moves.
     assert result["moved"] <= 2
+    assert result["firstVisitMoved"] == 0
+    # A range click fades the chart until its data is drawn.
+    assert result["fade"] == %{"loading" => "0.5", "drawn" => ""}
+    # The zoom history survives a reload.
+    assert [first_back, range] = result["history"]
+    assert first_back == result["firstZoom"]
+    assert range =~ "range=6h"
+    # A click beside a checkbox ticks it, and the tick survives a reload.
+    assert result["ticked"]["outside"]
+    assert result["ticked"]["clicked"]
+    assert result["ticked"]["reloaded"]
   end
 
   defp chart(query) do
