@@ -216,6 +216,22 @@ defmodule Lookback.AcceptanceTest do
     # 600 samples per 10-minute row; a 7-day window starts on a bucket boundary.
     assert %{count: count} = Enum.find(mixed.series, &(&1.label == "/r2"))
     assert rem(count, 600) == 0 and count >= 7 * 144 * 600
+
+    # One ticked series still shows one measure per row and offers the rest;
+    # the pick redraws only its own chart.
+    %{proxy: {ref, _, _}} = view
+    flush = fn f -> receive do: ({^ref, {:push_event, _, _}} -> f.(f)), after: (0 -> :ok) end
+    flush.(flush)
+    render_hook(view, "lookback:series", %{"chart" => @chart, "labels" => ["/r1"]})
+    assert_push_event view, "lookback:data", %{id: @chart} = one
+    refute_received {^ref, {:push_event, "lookback:data", _}}
+    assert [%{label: "/r1", measure: :p50}] = one.series
+    assert one.measures && length(one.ranked) > 10
+
+    # No labels goes back to the top ranked.
+    render_hook(view, "lookback:series", %{"chart" => @chart, "labels" => nil})
+    assert_push_event view, "lookback:data", %{id: @chart} = reset
+    assert Enum.map(reset.series, & &1.label) == Enum.map(top.series, & &1.label)
   end
 
   test "series rank by total time, or with compare by change, with every vs figure shown" do

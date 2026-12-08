@@ -145,6 +145,12 @@ defmodule Lookback.ChartTest do
       assert Enum.map(chosen.series, & &1.label) == ~w(r12 r1)
     end
 
+    test "series with equal totals rank by label, whatever order they arrive in" do
+      p = %{kind: :counter, step: 60, tier: 60, columns: [:count]}
+      [a, b] = [series("/a", %{}, 0, %{count: [0]}), series("/b", %{}, 0, %{count: [0]})]
+      assert {_, ["/a", "/b"]} = Chart.choose(Map.put(p, :series, [b, a]), nil, "none")
+    end
+
     test "measure keeps each series' chosen column and marks sparse ones" do
       p = %{
         kind: :distribution,
@@ -158,6 +164,10 @@ defmodule Lookback.ChartTest do
       [a, b] = Chart.measure(p, %{"a" => "p50"}).series
       assert %{measure: :p50, cols: %{p50: _}, stats: %{"p50" => [2.0, 2.0]}} = a
       assert %{measure: :p99, sparse: true, available: ["p50"]} = b
+
+      # One series chosen of several keeps the per-series form.
+      assert [%{measure: :p50}] =
+               Chart.measure(%{p | series: [hd(p.series)]}, %{"a" => "p50"}, 2).series
     end
 
     test "share divides by the counts of the basis per route" do

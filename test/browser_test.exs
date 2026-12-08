@@ -130,6 +130,13 @@ defmodule Lookback.BrowserTest do
     assert result["measure"]["groups"] == ["min", "p50", "p90", "p99", "p99.9", "mean", "max"]
     assert result["measure"]["mixed"]
 
+    assert %{"radios" => radios, "header" => 2} = result["column"]
+    assert Enum.all?(radios, &(&1 in [2, -1]))
+    assert Enum.all?(result["quick"], &(&1 == [1, 1]))
+    assert result["quickFinal"] == [1, 1]
+    assert result["partial"] == %{"checked" => false, "indeterminate" => true}
+    assert length(result["all"]) == length(radios)
+
     assert result["tip"] =~ "release 1.2.0"
     [from, to] = result["centred"]
     assert abs((from + to) / 2 - deploy) < 0.1 * (to - from)
