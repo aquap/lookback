@@ -10,6 +10,17 @@ const { chromium } = require("playwright");
   const sel = "#phoenix-router_dispatch-stop-duration";
   const out = { errors };
 
+  // With `slow` on, replies reach the page one every 400 ms, as from a server
+  // working through one slow pick after another.
+  let slow = false, next = 0;
+  await page.routeWebSocket(/live\/websocket/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((m) => {
+      if (!slow) return ws.send(m);
+      next = Math.max(next, Date.now()) + 400;
+      setTimeout(() => ws.send(m), next - Date.now());
+    });
+  });
   await page.goto(process.argv[2]);
   await page.waitForFunction((s) => document.querySelector(s)?.uplot, sel, { timeout: 10000 });
   const strokes = () => page.$eval(sel, (el) => el.uplot.series.slice(1).map((s, i) => ({ label: s.label, show: s.show, stroke: s._stroke ?? s.stroke(el.uplot, i + 1) })));
@@ -44,15 +55,17 @@ const { chromium } = require("playwright");
   await page.waitForFunction((s) => !document.querySelector(`${s} thead`).textContent.includes("mixed measures"), sel, { timeout: 5000 });
   out.column = { radios: await page.evaluate(radios, sel), header: await page.$eval(`${sel} thead`, (h) => [...h.querySelectorAll("input[type=radio]")].findIndex((r) => r.checked)) };
 
-  // Two quick picks both stay picked, before and after the replies.
+  // Two quick picks both stay picked while slow replies come in, and after.
   const named = (n) => page.locator(`${sel} tbody tr`, { hasText: n }).first();
+  slow = true;
   await page.evaluate((s) => {
     for (const n of ["/a", "/b"]) [...document.querySelectorAll(`${s} tbody tr`)].find((tr) => tr.textContent.includes(n)).querySelectorAll("input[type=radio]")[1].click();
   }, sel);
   out.quick = [];
   const ab = (s) => [...document.querySelectorAll(`${s} tbody tr`)].filter((tr) => /\/[ab]/.test(tr.textContent)).map((tr) => [...tr.querySelectorAll("input[type=radio]")].findIndex((r) => r.checked));
-  for (let i = 0; i < 20; i++) { out.quick.push(await page.evaluate(ab, sel)); await page.waitForTimeout(25); }
+  for (let i = 0; i < 40; i++) { out.quick.push(await page.evaluate(ab, sel)); await page.waitForTimeout(25); }
   await page.waitForTimeout(1000);
+  slow = false;
   out.quickFinal = await page.evaluate(ab, sel);
 
   // The checkbox over the series ticks every series once any is unticked.
