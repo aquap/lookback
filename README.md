@@ -47,7 +47,7 @@ LiveDashboard's Metrics page keeps its own charts. Where Lookback records a metr
 
 ## The Lookback page
 
-The page has a tab per metric group, sorted by name as on the Metrics page, and a chart per metric, with ranges from 1 hour to 13 months. Dragging across a chart zooms every chart on the page and reloads finer data where the storage still holds it; double-clicking steps back out. A view that ends now redraws as each minute closes.
+The page has a tab per metric group, sorted by name as on the Metrics page, and a chart per metric, with ranges from 1 hour to 13 months. Dragging across a chart zooms every chart on the page and reloads finer data where the storage still holds it; double-clicking steps back out. The zoomed window gets its own button under the ranges, stays in the address, and carries over to the other tabs. A drag that reaches a chart's right edge keeps following the latest data at that width. A view that ends now redraws as each minute closes.
 
 - **Compare** draws the previous period, the same window a week earlier, or the same window 364 days earlier (so weekdays line up), in the same colour but fainter.
 - **Series.** A chart with several series, such as one per route, draws "all" and up to 9 others, with the top 4 in colour. Without compare they are ranked by total (time spent, for times) or, for counters, by count; with compare, by the size of the change in the default measure. The table under the chart lists every series with its latest value, peak, count, the total it ranks by, share where one applies, and change. Each row can switch its own measure (p50, p90, p99, p99.9, min, mean or max), and clicking a measure's heading switches them all.
