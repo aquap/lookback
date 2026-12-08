@@ -191,5 +191,21 @@ defmodule Lookback.Events do
     Enum.join(Enum.reject([id | pools], &is_nil/1), " · ")
   end
 
+  # A mark's data as `key value` pairs, cut to 200 bytes like its label.
+  def detail(:mark, data) do
+    case Map.delete(data, :label) do
+      empty when map_size(empty) == 0 ->
+        nil
+
+      rest ->
+        rest
+        |> Enum.sort()
+        |> Enum.map_join(" · ", fn {k, v} ->
+          "#{k} #{if is_binary(v), do: v, else: inspect(v)}"
+        end)
+        |> binary_slice(0, 200)
+    end
+  end
+
   def detail(_kind, _data), do: nil
 end

@@ -131,6 +131,13 @@ defmodule Lookback.EventsTest do
     assert Events.detail(:deploy, %{fingerprint: "844b69c4d54c99"}) == "fingerprint 844b69c4d54c"
   end
 
+  test "a mark's data is its detail" do
+    assert Events.detail(:mark, %{:label => "flag on", "flag" => "new_checkout", "pct" => 10}) ==
+             "flag new_checkout · pct 10"
+
+    assert Events.detail(:mark, %{label: "load test"}) == nil
+  end
+
   test "marks and warnings are appended", %{tmp_dir: dir} do
     start(dir)
     Lookback.mark(String.duplicate("x", 300), %{by: "ops"})

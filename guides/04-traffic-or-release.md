@@ -27,6 +27,8 @@ Charts: the requests half of `phoenix.endpoint.stop.count` (top) and `phoenix.ro
 
 The trap is a release that happens to land just before a busy period. In one test a release went out a day before weekday traffic grew, and every latency spike sat to the right of its marker. Comparing with the previous week resolved it: every route had risen by a similar amount, and so had the request total.
 
+A load test or a feature flag change can look like either. Calling `Lookback.mark("load test")` when it starts puts an amber line on every chart, so whoever reads them later knows what happened.
+
 If it turns out to be traffic, [Checking performance headroom](06-headroom.md) shows how close the app came to its limits.
 
 ## What Lookback can't tell you
