@@ -52,6 +52,25 @@ defmodule Lookback.MigrationsTest do
     wait_for(fn -> length(migrations()) == 2 end)
   end
 
+  test "times stored as text, as SQLite returns them, are read; unreadable ones are skipped" do
+    start_supervised!(
+      {Repo,
+       [
+         [20_240_101_000_000, "2024-01-01T00:00:00"],
+         [20_250_101_000_000, "2025-01-01 00:00:00"],
+         [20_260_101_000_000, "not a time"]
+       ]}
+    )
+
+    tick(1_700_000_100)
+
+    wait_for(fn ->
+      migrations() == [{1_704_067_200, "20240101000000"}, {1_735_689_600, "20250101000000"}]
+    end)
+
+    assert Process.alive?(GenServer.whereis(Flusher.name(Lookback)))
+  end
+
   defp wait_for(fun, tries \\ 100) do
     cond do
       fun.() -> :ok

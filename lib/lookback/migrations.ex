@@ -38,13 +38,24 @@ defmodule Lookback.Migrations do
         [version, inserted_at] <- rows,
         repo = inspect(repo),
         version = to_string(version),
-        {repo, version} not in known do
-      {unix(inserted_at), :migration, %{repo: repo, version: version}}
+        {repo, version} not in known,
+        at = unix(inserted_at) do
+      {at, :migration, %{repo: repo, version: version}}
     end
     |> Enum.sort()
   end
 
-  # Ecto writes inserted_at as a naive UTC datetime.
+  # Ecto writes inserted_at as a naive UTC datetime; a raw query on SQLite returns it
+  # as ISO 8601 text. A row whose time can't be read gives nil and is skipped.
   defp unix(%NaiveDateTime{} = t), do: t |> DateTime.from_naive!("Etc/UTC") |> DateTime.to_unix()
   defp unix(%DateTime{} = t), do: DateTime.to_unix(t)
+
+  defp unix(t) when is_binary(t) do
+    case NaiveDateTime.from_iso8601(t) do
+      {:ok, t} -> unix(t)
+      {:error, _} -> nil
+    end
+  end
+
+  defp unix(_), do: nil
 end
