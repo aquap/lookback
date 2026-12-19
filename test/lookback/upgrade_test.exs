@@ -162,6 +162,22 @@ defmodule Lookback.UpgradeTest do
     assert series_dir(dir) |> File.ls!() |> List.delete("#{@recorded}.lkb") == ["#{old.id}.lkb"]
   end
 
+  test "rows recorded in the new file before a restart survive the repeated copy", %{
+    tmp_dir: dir
+  } do
+    old = write_short_layout(dir, [{600, @now - 1_200, row(100.0)}])
+    state = start(dir)
+    [{_, new}] = :ets.lookup(state.meta, {:series, old.id})
+    :ok = Store.put(Path.join(dir, "lookback"), [{new, 600, @now - 600, row(777.0)}])
+    stop_supervised!(Lookback)
+
+    state = start(dir)
+    capture_log(fn -> copy_all(state) end)
+
+    assert [{_, %{p99: 100.0}}, {_, %{p99: 777.0}}] =
+             read(dir, new, 600, @now - 1_200, @now)
+  end
+
   test "an older version goes through its converter", %{tmp_dir: dir} do
     h = header()
     attrs = Map.take(h, [:name, :tags, :kind, :unit, :histogram, :created_at, :definition_hash])
