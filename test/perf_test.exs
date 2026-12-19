@@ -65,10 +65,10 @@ defmodule Lookback.PerfTest do
 
   defp five do
     [
-      summary("perf.repo.query.total_time", tags: [:source], unit: {:native, :millisecond}),
-      summary("perf.repo.query.query_time", tags: [:source], unit: {:native, :millisecond}),
-      summary("perf.repo.query.queue_time", tags: [:source], unit: {:native, :millisecond}),
-      distribution("perf.repo.query.decode_time", tags: [:source], unit: {:native, :millisecond}),
+      distribution("perf.repo.query.total_time", unit: {:native, :millisecond}),
+      distribution("perf.repo.query.query_time", tags: [:source], unit: {:native, :millisecond}),
+      distribution("perf.repo.query.queue_time", unit: {:native, :millisecond}),
+      summary("perf.repo.query.decode_time", unit: {:native, :millisecond}),
       counter("perf.repo.query.count", tags: [:source])
     ]
   end

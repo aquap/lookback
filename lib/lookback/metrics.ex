@@ -40,23 +40,26 @@ defmodule Lookback.Metrics do
   end
 
   @doc """
-  Query timings for one Ecto repo, using its `:telemetry_prefix`. Query time
-  is tagged by `:source`, the table in the query's FROM clause, or `"raw"`
-  for SQL sent through `Repo.query`.
+  Query timings for one Ecto repo, using its `:telemetry_prefix`. Total,
+  query and queue time are distributions, so their percentiles are kept.
+  Query time is tagged by `:source`, the table in the query's FROM clause, or
+  `"raw"` for SQL sent through `Repo.query`. Decode time is a summary: it is
+  mostly under 10 microseconds, below the range a distribution resolves.
   """
   def repo(repo) do
     prefix = repo |> prefix() |> Enum.join(".")
+    unit = {:native, :millisecond}
 
-    for m <- ~w(total_time query_time queue_time decode_time) do
-      if m == "query_time",
-        do:
-          summary("#{prefix}.query.#{m}",
-            unit: {:native, :millisecond},
-            tags: [:source],
-            tag_values: &source/1
-          ),
-        else: summary("#{prefix}.query.#{m}", unit: {:native, :millisecond})
-    end
+    [
+      distribution("#{prefix}.query.total_time", unit: unit),
+      distribution("#{prefix}.query.query_time",
+        unit: unit,
+        tags: [:source],
+        tag_values: &source/1
+      ),
+      distribution("#{prefix}.query.queue_time", unit: unit),
+      summary("#{prefix}.query.decode_time", unit: unit)
+    ]
   end
 
   @doc """

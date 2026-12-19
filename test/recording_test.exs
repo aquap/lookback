@@ -216,7 +216,19 @@ defmodule Lookback.RecordingTest do
       assert counts == %{"all" => 3, "/fail/:kind" => 3}, name
     end
 
-    query_time = Enum.find(metrics, &(&1.name == [:test_app, :repo, :query, :query_time]))
+    # Query times keep percentiles per table.
+    {:ok, result} = Lookback.query("test_app.repo.query.query_time", from: t0, to: t0 + 120)
+    posts = Enum.find(result.series, &(&1.label == "posts"))
+    assert %{p50: %{mean: p50}, p90: _, p99: _} = posts.measures
+    assert is_float(p50)
+
+    # As LiveDashboard's Metrics page gets it from `metrics: Lookback.Metrics`.
+    query_time =
+      Enum.find(
+        Lookback.Metrics.metrics(),
+        &(&1.name == [:test_app, :repo, :query, :query_time])
+      )
+
     sources = Lookback.metrics_history(query_time) |> Enum.map(& &1.label) |> Enum.sort()
     assert sources == ~w(authors comments posts raw tags)
 
