@@ -173,18 +173,22 @@ defmodule Lookback.BrowserTest do
         &(&1.name == [:phoenix, :router_dispatch, :stop, :duration])
       )
 
-    History.write(Lookback, metric, %{}, 600, (now - 8 * @day)..now, fn _ ->
-      %{
-        count: 600,
-        sum: 6_000.0,
-        min: 1.0,
-        max: 90.0,
-        p50: 10.0,
-        p90: 15.0,
-        p99: 40.0,
-        p999: 80.0
-      }
-    end)
+    # A route beside "all", so the chart has several series whether or not the
+    # page's own requests have registered theirs by the time it mounts.
+    for tags <- [%{}, %{route: "/posts"}] do
+      History.write(Lookback, metric, tags, 600, (now - 8 * @day)..now, fn _ ->
+        %{
+          count: 600,
+          sum: 6_000.0,
+          min: 1.0,
+          max: 90.0,
+          p50: 10.0,
+          p90: 15.0,
+          p99: 40.0,
+          p999: 80.0
+        }
+      end)
+    end
 
     url = "http://localhost:4123/dashboard/lookback?nav=phoenix&range=7d"
     script = Path.expand("browser/markers.js", __DIR__)
