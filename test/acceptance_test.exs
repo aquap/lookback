@@ -159,7 +159,7 @@ defmodule Lookback.AcceptanceTest do
     refute_push_event view, "lookback:data", %{id: @chart}, 50
   end
 
-  test "a minute's first requests draw, though too few for a p99" do
+  test "a minute's first requests draw their mean, being too few for a p99" do
     minute = div(System.os_time(:second), 60) * 60 - 120
     Lookback.Flusher.tick(Lookback, at: minute)
     for _ <- 1..3, do: get(build_conn(), "/fail/sent")
@@ -167,7 +167,7 @@ defmodule Lookback.AcceptanceTest do
 
     {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=1h")
     assert_push_event view, "lookback:data", %{id: @chart, empty: nil, series: series}
-    assert Enum.any?(series, & &1.sparse)
+    assert %{measure: :mean, sparse: false} = Enum.find(series, &(&1.label == "/fail/:kind"))
   end
 
   test "the newest closed minute is drawn at 30 days, where the window exceeds the tier's rows" do

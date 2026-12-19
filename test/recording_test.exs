@@ -46,8 +46,8 @@ defmodule Lookback.RecordingTest do
     assert ["all" | _] = labels = Enum.map(latency.series, & &1.label)
     assert "/users/:id" in labels
 
-    # p99 by default, which ten requests a minute are too few for.
-    assert %{cols: %{p99: _}, sparse: true} =
+    # Ten requests a minute are too few for a p99, so the route opens on its mean.
+    assert %{cols: %{mean: _}, measure: :mean, sparse: false} =
              Enum.find(latency.series, &(&1.label == "/users/:id"))
 
     assert_push_event view, "lookback:data", %{id: "phoenix-endpoint-stop-count"} = count
