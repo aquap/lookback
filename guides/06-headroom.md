@@ -9,7 +9,7 @@ Set the range to **7d**, so that every weekday peak is in view. The charts are l
 On the **host** tab (these charts need `:os_mon` in `extra_applications`):
 
 - `host.cpu.utilisation`: CPU in percent.
-- `host.memory.used` against `host.memory.total`.
+- `host.memory`, which draws used against total on one chart.
 - `host.disk.free`, one series per mount.
 On the repo's tab (named after the app, such as **my_app**):
 

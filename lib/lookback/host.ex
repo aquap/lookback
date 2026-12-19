@@ -17,8 +17,13 @@ defmodule Lookback.Host do
     [
       # Named host.* so they sit on a "host" tab; the events stay under :lookback.
       last_value("host.cpu.utilisation", event_name: [:lookback, :host, :cpu], unit: :percent),
-      last_value("host.memory.used", event_name: [:lookback, :host, :memory], unit: :byte),
-      last_value("host.memory.total", event_name: [:lookback, :host, :memory], unit: :byte),
+      # One metric tagged used or total, so both lines share a chart and its scale.
+      last_value("host.memory",
+        event_name: [:lookback, :host, :memory],
+        measurement: :bytes,
+        unit: :byte,
+        tags: [:type]
+      ),
       last_value("host.disk.free",
         event_name: [:lookback, :host, :disk],
         unit: :byte,
@@ -34,9 +39,11 @@ defmodule Lookback.Host do
     total = memory[:total_memory] || memory[:system_total_memory]
     available = memory[:available_memory] || memory[:free_memory]
 
-    if total && available,
-      do:
-        :telemetry.execute([:lookback, :host, :memory], %{used: total - available, total: total})
+    if total && available do
+      :telemetry.execute([:lookback, :host, :memory], %{bytes: total - available}, %{type: "used"})
+
+      :telemetry.execute([:lookback, :host, :memory], %{bytes: total}, %{type: "total"})
+    end
 
     for {mount, kbytes, used_percent} <- :disksup.get_disk_data(), kbytes > 0 do
       free = round(kbytes * 1024 * (100 - used_percent) / 100)

@@ -40,10 +40,22 @@ defmodule Lookback.HostTest do
     names = Lookback.headers() |> Enum.map(&Enum.join(&1.name, ".")) |> Enum.uniq() |> Enum.sort()
 
     assert names ==
-             ~w(host.cpu.utilisation host.disk.free host.memory.total host.memory.used)
+             ~w(host.cpu.utilisation host.disk.free host.memory)
 
-    total = Enum.find(Lookback.headers(), &(&1.name == ~w(host memory total)))
-    assert [{_, %{last: bytes}}] = Store.range(Path.join(dir, "lookback"), total, 60, t0, t0 + 60)
-    assert bytes > 100_000_000
+    memory =
+      for h <- Lookback.headers(), h.name == ~w(host memory), into: %{}, do: {h.tags["type"], h}
+
+    assert Map.keys(memory) == ~w(total used)
+
+    [total, used] =
+      for type <- ~w(total used) do
+        assert [{_, %{last: bytes}}] =
+                 Store.range(Path.join(dir, "lookback"), memory[type], 60, t0, t0 + 60)
+
+        bytes
+      end
+
+    assert total > 100_000_000
+    assert used > 0 and used < total
   end
 end
