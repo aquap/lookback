@@ -296,6 +296,8 @@ defmodule Lookback.Flusher do
 
     if Lookback.Ephemeral.path?(dir), do: warn(state, :ephemeral_path, %{path: dir})
 
+    :ok = Upgrade.retype(dir, state.config.metrics, state.config.tiers, state.config.offset)
+
     {jobs, aside} =
       Upgrade.plan(dir, state.config.converters, state.config.tiers, state.config.offset)
 

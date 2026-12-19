@@ -18,9 +18,35 @@ defmodule Lookback.Upgrade do
   # :definition_hash in the terms of version v + 1 after up/1. The current
   # version's reader is this module itself, for files whose layout differs.
 
-  alias Lookback.{Header, Row, Store}
+  alias Lookback.{Header, Row, Series, Store}
 
   @aside ~r/^(?<id>[0-9a-f]+)\.v(?<version>\d+)\.lkb$/
+
+  @doc """
+  Sets aside, for copying, each summary file whose metric is now a
+  distribution with the same name, tag keys and unit, under that
+  distribution's series id, and creates the distribution's file. Its count,
+  sum, min and max carry over; its quantiles start empty.
+  """
+  def retype(dir, metrics, tiers, offset \\ 0) do
+    current = MapSet.new(metrics, &Series.definition_hash/1)
+
+    targets =
+      for m <- metrics, Series.kind(m) == :distribution, into: %{} do
+        {{Series.name(m), m.tags |> Enum.map(&to_string/1) |> Enum.sort(), to_string(m.unit)}, m}
+      end
+
+    for {:ok, %{kind: :summary} = old} <- Store.File.headers(dir),
+        not MapSet.member?(current, old.definition_hash),
+        metric = targets[{old.name, old.tags |> Map.keys() |> Enum.sort(), old.unit}],
+        new = Series.header(metric, old.tags, tiers, old.created_at, offset),
+        aside = Path.join([dir, "series", "#{new.id}.v#{Header.version()}.lkb"]),
+        not File.exists?(aside),
+        File.exists?(Store.File.path(dir, new.id)) or Store.File.create(dir, new) == :ok,
+        do: File.rename(Store.File.path(dir, old.id), aside)
+
+    :ok
+  end
 
   @doc """
   Renames files that need copying, and newer or unconvertible ones, aside.
