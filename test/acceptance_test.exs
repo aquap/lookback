@@ -170,6 +170,33 @@ defmodule Lookback.AcceptanceTest do
     assert %{measure: :mean, sparse: false} = Enum.find(series, &(&1.label == "/fail/:kind"))
   end
 
+  test "percentiles stay within the minute's min and max" do
+    import Telemetry.Metrics
+    stop_supervised!(TestApp.Telemetry)
+    metrics = [distribution("test.same.value"), distribution("test.spread.value")]
+
+    start_supervised!(
+      {TestApp.Telemetry,
+       otp_app: :lookback, ticker: false, host_metrics: false, metrics: metrics}
+    )
+
+    minute = div(System.os_time(:second), 60) * 60 - 120
+    Lookback.Flusher.tick(Lookback, at: minute)
+    # 4 and 69 sit in buckets whose midpoints are 3.85 and 70.17.
+    for _ <- 1..200, do: :telemetry.execute([:test, :same], %{value: 4}, %{})
+    for v <- [4, 69], _ <- 1..100, do: :telemetry.execute([:test, :spread], %{value: v}, %{})
+    Lookback.Flusher.tick(Lookback, at: minute + 60)
+
+    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?range=1h")
+    assert_push_event view, "lookback:data", %{id: "test-same-value", series: [same]}
+    assert_push_event view, "lookback:data", %{id: "test-spread-value", series: [spread]}
+
+    values = fn series, col -> Enum.reject(series.cols[col], &is_nil/1) end
+    for col <- [:p50, :p90, :p99], do: assert(values.(same, col) == [4.0])
+    assert values.(spread, :p50) == [4.0]
+    assert values.(spread, :p99) == [69.0]
+  end
+
   test "the newest closed minute is drawn at 30 days, where the window exceeds the tier's rows" do
     import Telemetry.Metrics
     stop_supervised!(TestApp.Telemetry)
