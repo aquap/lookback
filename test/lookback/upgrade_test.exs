@@ -230,6 +230,38 @@ defmodule Lookback.UpgradeTest do
     end
   end
 
+  describe "a distribution whose range changed" do
+    defp queue_time(range),
+      do:
+        distribution("app.repo.query.queue_time",
+          unit: {:native, :millisecond},
+          reporter_options: [lookback: [range: range]]
+        )
+
+    test "keeps its rows, quantiles included, with rows recorded since winning", %{
+      tmp_dir: dir
+    } do
+      old = Series.header(queue_time({0.01, 60_000}), %{}, @tiers, @now - 86_400)
+      app = Path.join(dir, "lookback")
+      :ok = Store.create(app, old)
+      :ok = Store.put(app, [{old, 600, @now - 1_200, row(9.0)}, {old, 60, @now - 120, row(9.0)}])
+
+      state = start(dir, metrics: [queue_time({0.001, 60_000})])
+      id = Series.id(queue_time({0.001, 60_000}), %{})
+      assert id != old.id
+      assert [{^id, _, _}] = state.copy.jobs
+
+      [{_, new}] = :ets.lookup(state.meta, {:series, id})
+      :ok = Store.put(app, [{new, 60, @now - 120, row(7.0)}])
+      capture_log(fn -> copy_all(state) end)
+
+      assert [{_, %{p50: 10.0, p99: 9.0}}] = read(dir, new, 600, @now - 1_200, @now - 600)
+      assert [{_, %{p99: 7.0}}] = read(dir, new, 60, @now - 120, @now - 60)
+      refute :definition_changed in Enum.map(Lookback.warnings(), & &1.code)
+      assert series_dir(dir) |> File.ls!() |> List.delete("#{@recorded}.lkb") == ["#{id}.lkb"]
+    end
+  end
+
   describe "host memory, once two metrics and now one tagged by type" do
     defp old_memory(type),
       do: last_value("host.memory.#{type}", event_name: [:lookback, :host, :memory], unit: :byte)

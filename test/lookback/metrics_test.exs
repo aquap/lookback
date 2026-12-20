@@ -43,4 +43,29 @@ defmodule Lookback.MetricsTest do
     assert %Telemetry.Metrics.Summary{name: [:a, :b, :duration]} = duration
     assert size == List.last(metrics)
   end
+
+  @tag :tmp_dir
+  test "a queue time of a few microseconds, as SQLite checks out, is not clamped", %{
+    tmp_dir: dir
+  } do
+    start_supervised!(
+      {Lookback,
+       otp_app: :lookback,
+       host_metrics: false,
+       ticker: false,
+       path: dir,
+       metrics: Lookback.Metrics.repo(Repo)}
+    )
+
+    us = &System.convert_time_unit(&1, :microsecond, :native)
+
+    :telemetry.execute(
+      [:shop, :repo, :query],
+      %{queue_time: us.(2), query_time: us.(100), total_time: us.(102)},
+      %{source: "posts"}
+    )
+
+    Lookback.Flusher.tick(Lookback, at: 1_700_000_040)
+    assert Lookback.warnings() == []
+  end
 end

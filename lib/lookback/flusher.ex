@@ -930,7 +930,7 @@ defmodule Lookback.Flusher do
         else: bucket
 
     if clamped?(bucket, header.histogram),
-      do: warn(state, :value_clamped, %{metric: Enum.join(header.name, ".")})
+      do: warn(state, :value_clamped, %{metrics: [Enum.join(header.name, ".")]})
 
     bucket =
       if spec.kind == :last_value,
