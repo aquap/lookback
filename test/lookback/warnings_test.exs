@@ -13,7 +13,8 @@ defmodule Lookback.WarningsTest do
   @moduletag :tmp_dir
   @metrics [
     summary("test.op.duration"),
-    distribution("test.dist.value", reporter_options: [lookback: [range: {1, 100}]])
+    distribution("test.dist.value", reporter_options: [lookback: [range: {1, 100}]]),
+    distribution("test.dist.other", reporter_options: [lookback: [range: {1, 100}]])
   ]
 
   defp start(opts) do
@@ -67,7 +68,64 @@ defmodule Lookback.WarningsTest do
       Flusher.tick(Lookback, at: 1_700_000_100)
     end)
 
-    assert [%{code: :value_clamped, details: %{metric: "test.dist.value"}}] = Lookback.warnings()
+    assert [%{code: :value_clamped, details: %{metrics: ["test.dist.value"]}}] =
+             Lookback.warnings()
+  end
+
+  test "every metric with values outside its range is named, on the page too", %{tmp_dir: dir} do
+    start(path: dir)
+
+    log =
+      capture_log(fn ->
+        :telemetry.execute([:test, :dist], %{value: 0.5})
+        Flusher.tick(Lookback, at: 1_700_000_040)
+        :telemetry.execute([:test, :dist], %{value: 0.5, other: 500})
+        Flusher.tick(Lookback, at: 1_700_000_100)
+      end)
+
+    # Logged once, when it was first raised.
+    assert length(String.split(log, "value_clamped")) == 2
+
+    assert [%{details: %{metrics: ["test.dist.value", "test.dist.other"]}}] = Lookback.warnings()
+
+    {:ok, _view, html} = live(build_conn(), "/dashboard/lookback")
+    assert html =~ "widen :range for that metric: test.dist.value, test.dist.other ("
+  end
+
+  test "values in range are not reported, down to the floor and up to the ceiling", %{
+    tmp_dir: dir
+  } do
+    start(path: dir)
+    :telemetry.execute([:test, :dist], %{value: 1, other: 100})
+    Flusher.tick(Lookback, at: 1_700_000_040)
+    assert Lookback.warnings() == []
+  end
+
+  test "raising an active warning keeps since and updates last seen" do
+    table = :ets.new(:warnings, [:public])
+    long_ago = System.os_time(:second) - 3_600
+    :ets.insert(table, {{:warning, :value_clamped}, long_ago, long_ago, %{metrics: ["a"]}})
+
+    refute Lookback.Warnings.raise(table, :value_clamped, %{metrics: ["b"]})
+
+    assert [%{since: ^long_ago, last_seen: last, details: %{metrics: ["a", "b"]}}] =
+             Lookback.Warnings.list(table)
+
+    assert last > long_ago
+  end
+
+  test "the page shows when a warning raised an hour ago was last seen", %{tmp_dir: dir} do
+    start(path: dir)
+    table = Lookback.table(Lookback)
+    long_ago = System.os_time(:second) - 3_600
+    :ets.insert(table, {{:warning, :value_clamped}, long_ago, long_ago, %{metrics: ["a"]}})
+
+    {:ok, _view, html} = live(build_conn(), "/dashboard/lookback")
+    refute html =~ "last seen"
+
+    Lookback.Warnings.raise(table, :value_clamped, %{metrics: ["a"]})
+    {:ok, _view, html} = live(build_conn(), "/dashboard/lookback")
+    assert html =~ ~r/for that metric: a \(since [^,]+, [^,]+, last seen /
   end
 
   test "a backward clock step is reported once", %{tmp_dir: dir} do

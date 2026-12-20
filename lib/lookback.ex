@@ -299,7 +299,7 @@ defmodule Lookback do
   defp history_label([], _tags), do: nil
   defp history_label(keys, tags), do: Enum.map_join(keys, " ", &tags[to_string(&1)])
 
-  @doc "Active warnings as `%{code, message, since, details}`."
+  @doc "Active warnings as `%{code, message, since, last_seen, details}`."
   def warnings(name \\ __MODULE__) do
     Lookback.Warnings.list(table(name))
   end

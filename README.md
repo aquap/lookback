@@ -137,6 +137,14 @@ The longest tier also sets when a file that has gone unwritten is deleted, and t
 
 Each series file records its format version and row layout. After an upgrade that changes either, Lookback renames the older file to `<id>.v<version>.lkb` at boot, records into a new file from the first minute, and copies the old rows across in the background: newest first, about one series a second, slower if the system is busy. Until a series is copied the page shows its recent data, with a note that older history is being copied. Files written by a newer version, after a downgrade, are set aside with a warning.
 
+### Supported upgrade paths
+
+An upgrade in place keeps history when it moves within a major version (1.2 to 1.5) or up one major version (1.5 to 2.3). Each release keeps the steps that read data from its own major version and the one before, and drops older ones. To go from 1.x to 3.x, upgrade to 2.x first and keep it running until the page no longer shows a note that older history is being copied; only then move to 3.x.
+
+The 0.x releases count as one series, not as a major version: 1.0 is the last release that reads 0.x data. From any 0.x release, upgrade to 1.0 and let its copies finish before going further.
+
+A file that no supported path reaches is set aside as `<id>.v<version>.lkb` with a warning, its history is not shown, and the series records into a new file. The set-aside file is deleted once it is older than the longest tier.
+
 ## Options
 
 All options go in the child spec, for example `{Lookback, path: "/var/lib/lookback"}`. An unknown option is logged and ignored.
@@ -158,7 +166,7 @@ All options go in the child spec, for example `{Lookback, path: "/var/lib/lookba
 
 A series counts towards the limits while it has had an event within the span of the second-coarsest tier (30 days by default); a tag value that stops for longer gives up its slot. Its file keeps the history and is deleted once it has gone unwritten for the longest tier (400 days by default). Tag values are cut to 200 bytes, invalid UTF-8 bytes become `?`, and values that are not strings, atoms, floats or 64-bit integers are recorded as `invalid`.
 
-`Lookback.Metrics` provides `phoenix/0`, `repo/1`, `requests/1`, `pool/1`, `vm/0` and `default/0` for building a custom list. A per-metric limit goes in the metric's reporter options: `reporter_options: [lookback: [max_series: 100]]`.
+`Lookback.Metrics` provides `phoenix/0`, `repo/1`, `requests/1`, `pool/1`, `vm/0` and `default/0` for building a custom list. A per-metric limit goes in the metric's reporter options: `reporter_options: [lookback: [max_series: 100]]`. A distribution resolves values from 0.01 to 60,000 in its unit, within 5%; values outside go into the end buckets, so their percentiles read as the nearest end while count, sum, min and max stay exact, and the page shows a `value_clamped` warning naming the metric. A metric with values outside that range sets its own: `reporter_options: [lookback: [range: {0.001, 60_000}]]`. Changing a distribution's range keeps its history.
 
 ## Cost
 

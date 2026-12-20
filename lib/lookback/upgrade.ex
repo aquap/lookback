@@ -17,12 +17,21 @@ defmodule Lookback.Upgrade do
   # where attrs has :name, :tags, :kind, :unit, :histogram, :created_at and
   # :definition_hash in the terms of version v + 1 after up/1. The current
   # version's reader is this module itself, for files whose layout differs.
+  #
+  # Supported upgrades (README, "Supported upgrade paths"): 1.x to 1.y and
+  # 1.x to 2.y keep history; 1.x to 3.y does not. 0.x is not a major: 1.0 is
+  # the last release that reads 0.x data. The mechanism here stays; the
+  # version-specific steps (converters, Events converters, @renamed, the
+  # summary carry-over) go once no supported path needs them: a step for data
+  # written by 1.x is kept through 2.x and removed in 3.0, and every 0.x step
+  # is removed after 1.0. Note beside each new step the release that added it.
 
   alias Lookback.{Header, Row, Series, Store}
 
   @aside ~r/^(?<id>[0-9a-f]+)\.v(?<version>\d+)\.lkb$/
 
   # Series whose metric was renamed: {old name, old tags} => {new name, new tags}.
+  # Host memory: added in 0.9.4.
   @renamed %{
     {~w(host memory used), %{}} => {~w(host memory), %{"type" => "used"}},
     {~w(host memory total), %{}} => {~w(host memory), %{"type" => "total"}}
@@ -34,7 +43,10 @@ defmodule Lookback.Upgrade do
   creates the series' file:
 
     * a summary now a distribution with the same name, tag keys and unit:
-      its count, sum, min and max carry over; its quantiles start empty.
+      its count, sum, min and max carry over; its quantiles start empty
+      (added in 0.9.4).
+    * a distribution now with another `:range` or `:relative_error`: its
+      rows carry over as they are, quantiles included (added in 0.9.5).
     * a series of a renamed metric (`@renamed`) now of the same kind and unit.
   """
   def carry_over(dir, metrics, tiers, offset \\ 0) do
@@ -50,7 +62,7 @@ defmodule Lookback.Upgrade do
 
     target = fn old ->
       case {old.kind, @renamed[{old.name, old.tags}]} do
-        {:summary, nil} ->
+        {kind, nil} when kind in [:summary, :distribution] ->
           metric = retyped[{old.name, old.tags |> Map.keys() |> Enum.sort(), old.unit}]
           metric && {metric, old.tags}
 
