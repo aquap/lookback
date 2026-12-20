@@ -46,8 +46,8 @@ defmodule Lookback.RecordingTest do
     assert ["all" | _] = labels = Enum.map(latency.series, & &1.label)
     assert "/users/:id" in labels
 
-    # p99 by default, which ten requests a minute are too few for.
-    assert %{cols: %{p99: _}, sparse: true} =
+    # Ten requests a minute are too few for a p99, so the route opens on its mean.
+    assert %{cols: %{mean: _}, measure: :mean, sparse: false} =
              Enum.find(latency.series, &(&1.label == "/users/:id"))
 
     assert_push_event view, "lookback:data", %{id: "phoenix-endpoint-stop-count"} = count
@@ -216,7 +216,19 @@ defmodule Lookback.RecordingTest do
       assert counts == %{"all" => 3, "/fail/:kind" => 3}, name
     end
 
-    query_time = Enum.find(metrics, &(&1.name == [:test_app, :repo, :query, :query_time]))
+    # Query times keep percentiles per table.
+    {:ok, result} = Lookback.query("test_app.repo.query.query_time", from: t0, to: t0 + 120)
+    posts = Enum.find(result.series, &(&1.label == "posts"))
+    assert %{p50: %{mean: p50}, p90: _, p99: _} = posts.measures
+    assert is_float(p50)
+
+    # As LiveDashboard's Metrics page gets it from `metrics: Lookback.Metrics`.
+    query_time =
+      Enum.find(
+        Lookback.Metrics.metrics(),
+        &(&1.name == [:test_app, :repo, :query, :query_time])
+      )
+
     sources = Lookback.metrics_history(query_time) |> Enum.map(& &1.label) |> Enum.sort()
     assert sources == ~w(authors comments posts raw tags)
 

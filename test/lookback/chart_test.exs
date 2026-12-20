@@ -171,6 +171,27 @@ defmodule Lookback.ChartTest do
                Chart.measure(%{p | series: [hd(p.series)]}, %{"a" => "p50"}, 2).series
     end
 
+    test "a series with no p99 in the window, but a mean, defaults to the mean, and its compare follows" do
+      kept = series("posts", %{}, 1, %{mean: [0.5, 0.6], p99: [nil, nil]})
+      live = series("users", %{}, 1, %{mean: [0.4, 0.4], p99: [nil, 2.0]})
+
+      p = %{
+        kind: :distribution,
+        columns: [:p99, :mean],
+        series: [kept, live],
+        compare: %{series: [%{kept | cols: %{mean: [0.5, 0.5], p99: [nil, 3.0]}}, live]}
+      }
+
+      assert [%{label: "posts", measure: :mean}, %{label: "users", measure: :p99}] =
+               Chart.measure(p, %{}).series
+
+      assert [%{label: "posts", measure: :mean}, %{measure: :p99}] =
+               Chart.measure(p, %{}).compare.series
+
+      # A chosen measure is kept even when it is empty.
+      assert [%{measure: :p99, sparse: true}, _] = Chart.measure(p, %{"posts" => "p99"}).series
+    end
+
     test "share divides by the counts of the basis per route" do
       p = %{
         series: [

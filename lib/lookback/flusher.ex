@@ -213,13 +213,14 @@ defmodule Lookback.Flusher do
 
   # Creates the current file of each series to copy, so it records from the
   # first minute, and queues the copies. Returns jobs whose old header could
-  # not be read as skipped.
-  defp start_copies(state, jobs) do
+  # not be read as skipped. A current file left by a copy that a restart
+  # interrupted is kept, with the rows it has recorded since.
+  defp start_copies(state, jobs, current) do
     config = state.config
 
     {ok, failed} =
       Enum.split_with(jobs, fn {id, _, _} = job ->
-        :ets.member(state.meta, {:series, id}) or create_current(state, job)
+        id in current or create_current(state, job)
       end)
 
     for {id, _, _} <- ok, do: :ets.insert(state.meta, {{:copying, id}, true})
@@ -295,11 +296,13 @@ defmodule Lookback.Flusher do
 
     if Lookback.Ephemeral.path?(dir), do: warn(state, :ephemeral_path, %{path: dir})
 
+    :ok = Upgrade.retype(dir, state.config.metrics, state.config.tiers, state.config.offset)
+
     {jobs, aside} =
       Upgrade.plan(dir, state.config.converters, state.config.tiers, state.config.offset)
 
     {headers, skipped} = Enum.split_with(Store.File.headers(dir), &match?({:ok, _}, &1))
-    {state, failed} = start_copies(state, jobs)
+    {state, failed} = start_copies(state, jobs, MapSet.new(headers, &elem(&1, 1).id))
 
     # A file that cannot be read, or one written by a newer format version,
     # is not shown; one of a newer version waits aside for an upgrade.

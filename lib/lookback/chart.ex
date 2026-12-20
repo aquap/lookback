@@ -560,8 +560,11 @@ defmodule Lookback.Chart do
   With several series each row keeps one measure: from `chosen` (label, or
   `"*"` for all, to measure name), else the kind's default. A measure a series
   has no value for in the window is unavailable for it; a series with values
-  in other measures but none in its chosen one is sparse. `choices` is the
-  number of series the chart could show, when only some are chosen.
+  in other measures but none in its chosen one is sparse. A series with no
+  value in the default measure, such as history kept from a summary before a
+  metric became a distribution, defaults to its mean when it has one. The
+  compared window keeps each series' measure. `choices` is the number of
+  series the chart could show, when only some are chosen.
   """
   def measure(payload, chosen, choices \\ 0)
 
@@ -570,10 +573,18 @@ defmodule Lookback.Chart do
     default = @default_measure[payload.kind]
     has? = fn s, c -> Enum.any?(s.cols[c], &(&1 != nil)) end
 
+    column = fn s ->
+      name = Map.get(chosen, s.label, Map.get(chosen, "*"))
+      col = Enum.find(columns, hd(columns), &(Atom.to_string(&1) == (name || default)))
+      fallback? = name == nil and :mean in columns and has?.(s, :mean) and not has?.(s, col)
+      if fallback?, do: :mean, else: col
+    end
+
+    cols = Map.new(series, &{&1.label, column.(&1)})
+
     keep = fn series ->
       for s <- series do
-        name = Map.get(chosen, s.label, Map.get(chosen, "*", default))
-        col = Enum.find(columns, hd(columns), &(Atom.to_string(&1) == name))
+        col = Map.get_lazy(cols, s.label, fn -> column.(s) end)
         available = for c <- columns, has?.(s, c), do: Atom.to_string(c)
 
         stats =

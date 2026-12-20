@@ -162,6 +162,74 @@ defmodule Lookback.UpgradeTest do
     assert series_dir(dir) |> File.ls!() |> List.delete("#{@recorded}.lkb") == ["#{old.id}.lkb"]
   end
 
+  test "rows recorded in the new file before a restart survive the repeated copy", %{
+    tmp_dir: dir
+  } do
+    old = write_short_layout(dir, [{600, @now - 1_200, row(100.0)}])
+    state = start(dir)
+    [{_, new}] = :ets.lookup(state.meta, {:series, old.id})
+    :ok = Store.put(Path.join(dir, "lookback"), [{new, 600, @now - 600, row(777.0)}])
+    stop_supervised!(Lookback)
+
+    state = start(dir)
+    capture_log(fn -> copy_all(state) end)
+
+    assert [{_, %{p99: 100.0}}, {_, %{p99: 777.0}}] =
+             read(dir, new, 600, @now - 1_200, @now)
+  end
+
+  describe "a summary that is now a distribution" do
+    defp query_time(kind, unit \\ {:native, :millisecond}),
+      do:
+        apply(Telemetry.Metrics, kind, [
+          "app.repo.query.query_time",
+          [tags: [:source], unit: unit]
+        ])
+
+    defp write_summary(dir, rows) do
+      h = Series.header(query_time(:summary), %{source: "posts"}, @tiers, @now - 86_400)
+      app = Path.join(dir, "lookback")
+      :ok = Store.create(app, h)
+      :ok = Store.put(app, for({step, t, r} <- rows, do: {h, step, t, r}))
+      h
+    end
+
+    test "keeps its count, sum, min and max, with quantiles empty before the change", %{
+      tmp_dir: dir
+    } do
+      summary = %{count: 10, sum: 50.0, min: 1.0, max: 9.0}
+      old = write_summary(dir, [{600, @now - 1_200, summary}, {60, @now - 120, summary}])
+      state = start(dir, metrics: [query_time(:distribution)])
+
+      id = Series.id(query_time(:distribution), %{source: "posts"})
+      assert [{^id, _, _}] = state.copy.jobs
+      capture_log(fn -> copy_all(state) end)
+
+      [{_, new}] = :ets.lookup(state.meta, {:series, id})
+      assert new.kind == :distribution and new.created_at == old.created_at
+
+      for {step, t} <- [{600, @now - 1_200}, {60, @now - 120}] do
+        assert [{^t, row}] = read(dir, new, step, t, t + step)
+        assert %{count: 10, sum: 50.0, min: 1.0, max: 9.0, p50: nil, p99: nil} = row
+      end
+
+      # Read as the page and query/2 read it: one series, mean kept.
+      {:ok, result} = Lookback.query("app.repo.query.query_time", from: @now - 300, to: @now)
+
+      assert [%{label: "posts", count: 10, measures: %{mean: %{mean: 5.0}, p99: nil}}] =
+               Enum.reject(result.series, &(&1.label == "all"))
+
+      assert series_dir(dir) |> File.ls!() |> List.delete("#{@recorded}.lkb") == ["#{id}.lkb"]
+    end
+
+    test "with another unit is left as an old definition", %{tmp_dir: dir} do
+      old = write_summary(dir, [{600, @now - 1_200, %{count: 1, sum: 1.0, min: 1.0, max: 1.0}}])
+      state = start(dir, metrics: [query_time(:distribution, {:native, :microsecond})])
+      assert state.copy.jobs == []
+      assert File.exists?(Path.join(series_dir(dir), "#{old.id}.lkb"))
+    end
+  end
+
   test "an older version goes through its converter", %{tmp_dir: dir} do
     h = header()
     attrs = Map.take(h, [:name, :tags, :kind, :unit, :histogram, :created_at, :definition_hash])
