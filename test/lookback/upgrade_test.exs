@@ -230,6 +230,72 @@ defmodule Lookback.UpgradeTest do
     end
   end
 
+  describe "host memory, once two metrics and now one tagged by type" do
+    defp old_memory(type),
+      do: last_value("host.memory.#{type}", event_name: [:lookback, :host, :memory], unit: :byte)
+
+    defp memory, do: Enum.find(Lookback.Host.metrics(), &(&1.name == [:host, :memory]))
+
+    defp write_old_memory(dir, type, rows) do
+      h = Series.header(old_memory(type), %{}, @tiers, @now - 86_400)
+      app = Path.join(dir, "lookback")
+      :ok = Store.create(app, h)
+      :ok = Store.put(app, for({step, t, r} <- rows, do: {h, step, t, r}))
+      h
+    end
+
+    defp gauge(v), do: %{last: v, min: v, max: v}
+
+    test "keeps the history of used and total, with rows recorded since winning", %{tmp_dir: dir} do
+      for {type, v} <- [used: 1.0e9, total: 4.0e9],
+          do:
+            write_old_memory(dir, type, [
+              {600, @now - 1_800, gauge(v)},
+              {600, @now - 1_200, gauge(v)}
+            ])
+
+      # Booted once already with the tagged metric: the new series has a row of its own.
+      used = Series.header(memory(), %{type: "used"}, @tiers, @now - 3_600)
+      :ok = Store.create(Path.join(dir, "lookback"), used)
+      :ok = Store.put(Path.join(dir, "lookback"), [{used, 600, @now - 1_200, gauge(2.0e9)}])
+
+      state = start(dir, metrics: [memory()])
+      assert length(state.copy.jobs) == 2
+      capture_log(fn -> copy_all(state) end)
+
+      for {type, rows} <- [{"used", [1.0e9, 2.0e9]}, {"total", [4.0e9, 4.0e9]}] do
+        id = Series.id(memory(), %{type: type})
+        [{_, new}] = :ets.lookup(state.meta, {:series, id})
+
+        assert for({_, %{last: v}} <- read(dir, new, 600, @now - 1_800, @now - 600), do: v) ==
+                 rows
+      end
+
+      ids = for type <- ~w(total used), do: "#{Series.id(memory(), %{type: type})}.lkb"
+
+      assert series_dir(dir) |> File.ls!() |> List.delete("#{@recorded}.lkb") |> Enum.sort() ==
+               Enum.sort(ids)
+    end
+
+    test "is copied after a restart that came before the copy", %{tmp_dir: dir} do
+      write_old_memory(dir, :total, [{600, @now - 1_200, gauge(4.0e9)}])
+      start(dir, metrics: [memory()])
+      stop_supervised!(Lookback)
+
+      state = start(dir, metrics: [memory()])
+      capture_log(fn -> copy_all(state) end)
+      [{_, new}] = :ets.lookup(state.meta, {:series, Series.id(memory(), %{type: "total"})})
+      assert [{_, %{last: 4.0e9}}] = read(dir, new, 600, @now - 1_200, @now - 600)
+    end
+
+    test "stays as it is while the old metric is still defined", %{tmp_dir: dir} do
+      old = write_old_memory(dir, :used, [{600, @now - 1_200, gauge(1.0e9)}])
+      state = start(dir, metrics: [memory(), old_memory(:used)])
+      assert state.copy.jobs == []
+      assert File.exists?(Path.join(series_dir(dir), "#{old.id}.lkb"))
+    end
+  end
+
   test "an older version goes through its converter", %{tmp_dir: dir} do
     h = header()
     attrs = Map.take(h, [:name, :tags, :kind, :unit, :histogram, :created_at, :definition_hash])
