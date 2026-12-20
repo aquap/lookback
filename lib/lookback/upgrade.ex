@@ -22,24 +22,51 @@ defmodule Lookback.Upgrade do
 
   @aside ~r/^(?<id>[0-9a-f]+)\.v(?<version>\d+)\.lkb$/
 
+  # Series whose metric was renamed: {old name, old tags} => {new name, new tags}.
+  @renamed %{
+    {~w(host memory used), %{}} => {~w(host memory), %{"type" => "used"}},
+    {~w(host memory total), %{}} => {~w(host memory), %{"type" => "total"}}
+  }
+
   @doc """
-  Sets aside, for copying, each summary file whose metric is now a
-  distribution with the same name, tag keys and unit, under that
-  distribution's series id, and creates the distribution's file. Its count,
-  sum, min and max carry over; its quantiles start empty.
+  Sets aside, for copying, each file whose metric is no longer defined but
+  whose history belongs to a current series, under that series' id, and
+  creates the series' file:
+
+    * a summary now a distribution with the same name, tag keys and unit:
+      its count, sum, min and max carry over; its quantiles start empty.
+    * a series of a renamed metric (`@renamed`) now of the same kind and unit.
   """
-  def retype(dir, metrics, tiers, offset \\ 0) do
+  def carry_over(dir, metrics, tiers, offset \\ 0) do
     current = MapSet.new(metrics, &Series.definition_hash/1)
 
-    targets =
+    retyped =
       for m <- metrics, Series.kind(m) == :distribution, into: %{} do
         {{Series.name(m), m.tags |> Enum.map(&to_string/1) |> Enum.sort(), to_string(m.unit)}, m}
       end
 
-    for {:ok, %{kind: :summary} = old} <- Store.File.headers(dir),
+    defined =
+      for m <- metrics, into: %{}, do: {{Series.name(m), Series.kind(m), to_string(m.unit)}, m}
+
+    target = fn old ->
+      case {old.kind, @renamed[{old.name, old.tags}]} do
+        {:summary, nil} ->
+          metric = retyped[{old.name, old.tags |> Map.keys() |> Enum.sort(), old.unit}]
+          metric && {metric, old.tags}
+
+        {_, nil} ->
+          nil
+
+        {kind, {name, tags}} ->
+          metric = defined[{name, kind, old.unit}]
+          metric && {metric, tags}
+      end
+    end
+
+    for {:ok, old} <- Store.File.headers(dir),
         not MapSet.member?(current, old.definition_hash),
-        metric = targets[{old.name, old.tags |> Map.keys() |> Enum.sort(), old.unit}],
-        new = Series.header(metric, old.tags, tiers, old.created_at, offset),
+        {metric, tags} <- [target.(old)],
+        new = Series.header(metric, tags, tiers, old.created_at, offset),
         aside = Path.join([dir, "series", "#{new.id}.v#{Header.version()}.lkb"]),
         not File.exists?(aside),
         File.exists?(Store.File.path(dir, new.id)) or Store.File.create(dir, new) == :ok,
