@@ -137,6 +137,14 @@ The longest tier also sets when a file that has gone unwritten is deleted, and t
 
 Each series file records its format version and row layout. After an upgrade that changes either, Lookback renames the older file to `<id>.v<version>.lkb` at boot, records into a new file from the first minute, and copies the old rows across in the background: newest first, about one series a second, slower if the system is busy. Until a series is copied the page shows its recent data, with a note that older history is being copied. Files written by a newer version, after a downgrade, are set aside with a warning.
 
+### Supported upgrade paths
+
+An upgrade in place keeps history when it moves within a major version (1.2 to 1.5) or up one major version (1.5 to 2.3). Each release keeps the steps that read data from its own major version and the one before, and drops older ones. To go from 1.x to 3.x, upgrade to 2.x first and keep it running until the page no longer shows a note that older history is being copied; only then move to 3.x.
+
+The 0.x releases count as one series, not as a major version: 1.0 is the last release that reads 0.x data. From any 0.x release, upgrade to 1.0 and let its copies finish before going further.
+
+A file that no supported path reaches is set aside as `<id>.v<version>.lkb` with a warning, its history is not shown, and the series records into a new file. The set-aside file is deleted once it is older than the longest tier.
+
 ## Options
 
 All options go in the child spec, for example `{Lookback, path: "/var/lib/lookback"}`. An unknown option is logged and ignored.
