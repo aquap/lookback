@@ -329,8 +329,10 @@ defmodule Lookback.BrowserTest do
     assert result["rows"] > 1
     assert length(result["starts"]) == 1
     # A drag inside the last six hours, read without a date when it falls today
-    # (two times), or with one when it crosses midnight.
-    assert result["dragged"] =~ ~r/^(\d+ \w+ )?\d\d:\d\d – (\d+ \w+ )?\d\d:\d\d$/
+    # (two times), or with one in the browser's order ("19 Dec" or "Dec 19")
+    # when it crosses midnight.
+    date = "(\\d+ \\w+ |\\w+ \\d+ )?"
+    assert result["dragged"] =~ ~r/^#{date}\d\d:\d\d – #{date}\d\d:\d\d$/
     assert result["otherTab"]["label"] == result["dragged"]
     assert result["otherTab"]["url"] =~ ~r/nav=vm.*from=\d+.*to=\d+/
     assert result["back"]["label"] == nil

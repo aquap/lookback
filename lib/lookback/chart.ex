@@ -300,6 +300,14 @@ defmodule Lookback.Chart do
     do: s / c
 
   def value(_kind, col, _row) when col in [:rate, :mean], do: nil
+
+  # A quantile is stored as its histogram bucket's midpoint, which can fall
+  # outside the row's exact min and max; the true quantile cannot.
+  def value(:distribution, col, %{min: lo, max: hi} = row)
+      when col in [:p50, :p90, :p99, :p999] and is_number(lo) and is_number(hi) do
+    if v = row[col], do: v |> max(lo) |> min(hi)
+  end
+
   def value(_kind, col, row), do: Map.get(row, col)
 
   @doc false
