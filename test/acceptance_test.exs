@@ -513,6 +513,26 @@ defmodule Lookback.AcceptanceTest do
 
   defp p50(_view, payload), do: payload
 
+  test "the page keeps no garbage from building its charts" do
+    now = System.os_time(:second)
+    row = fn t -> %{last: 1.0e6 + rem(t, 97), min: 1.0, max: 2.0e6} end
+
+    for m <- Lookback.Metrics.vm(),
+        do: History.write(Lookback, m, %{}, 60, (now - 6 * @hour)..now, row)
+
+    {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=vm&range=6h")
+
+    for _ <- 1..5 do
+      send(view.pid, :load)
+      for _ <- Lookback.Metrics.vm(), do: assert_push_event(view, "lookback:data", _)
+    end
+
+    render(view)
+    # Without the collection the heap was 1.7 MB here; the live data is 50 KB.
+    {:total_heap_size, words} = Process.info(view.pid, :total_heap_size)
+    assert words * :erlang.system_info(:wordsize) < 200_000
+  end
+
   test "compare year is unavailable for windows past 36 days" do
     {:ok, view, html} =
       live(build_conn(), "/dashboard/lookback?nav=phoenix&range=13mo&compare=year")
