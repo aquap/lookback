@@ -127,6 +127,15 @@ defmodule Lookback.Page do
     {:noreply, push_charts(socket, from, to, now)}
   end
 
+  # Building and pushing charts leaves garbage many times the page's live
+  # data. The page then sits idle between refreshes, so without a full
+  # collection its old heap keeps that garbage for as long as it stays open.
+  # Sent before the push, this runs once the payloads have gone.
+  def handle_info(:collect, socket) do
+    :erlang.garbage_collect()
+    {:noreply, socket}
+  end
+
   # A view ending now is redrawn when the Flusher has closed another minute; a
   # fixed window stays as it is.
   @impl true
@@ -270,6 +279,7 @@ defmodule Lookback.Page do
   defp push_charts(socket, from, to, now, only \\ nil)
 
   defp push_charts(%{assigns: %{group: {_, metrics}}} = socket, from, to, now, only) do
+    send(self(), :collect)
     metrics = if only, do: Enum.filter(metrics, &(chart_id(&1) == only)), else: metrics
 
     headers =
