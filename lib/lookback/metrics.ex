@@ -43,8 +43,10 @@ defmodule Lookback.Metrics do
   Query timings for one Ecto repo, using its `:telemetry_prefix`. Total,
   query and queue time are distributions, so their percentiles are kept.
   Query time is tagged by `:source`, the table in the query's FROM clause, or
-  `"raw"` for SQL sent through `Repo.query`. Decode time is a summary: it is
-  mostly under 10 microseconds, below the range a distribution resolves.
+  `"raw"` for SQL sent through `Repo.query`. Queue time resolves down to
+  1 microsecond, since a SQLite connection is often checked out in under 10.
+  Decode time is a summary: it is mostly under 10 microseconds, below the
+  default range of a distribution.
   """
   def repo(repo) do
     prefix = repo |> prefix() |> Enum.join(".")
@@ -57,7 +59,10 @@ defmodule Lookback.Metrics do
         tags: [:source],
         tag_values: &source/1
       ),
-      distribution("#{prefix}.query.queue_time", unit: unit),
+      distribution("#{prefix}.query.queue_time",
+        unit: unit,
+        reporter_options: [lookback: [range: {0.001, 60_000}]]
+      ),
       summary("#{prefix}.query.decode_time", unit: unit)
     ]
   end

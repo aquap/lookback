@@ -158,7 +158,7 @@ All options go in the child spec, for example `{Lookback, path: "/var/lib/lookba
 
 A series counts towards the limits while it has had an event within the span of the second-coarsest tier (30 days by default); a tag value that stops for longer gives up its slot. Its file keeps the history and is deleted once it has gone unwritten for the longest tier (400 days by default). Tag values are cut to 200 bytes, invalid UTF-8 bytes become `?`, and values that are not strings, atoms, floats or 64-bit integers are recorded as `invalid`.
 
-`Lookback.Metrics` provides `phoenix/0`, `repo/1`, `requests/1`, `pool/1`, `vm/0` and `default/0` for building a custom list. A per-metric limit goes in the metric's reporter options: `reporter_options: [lookback: [max_series: 100]]`.
+`Lookback.Metrics` provides `phoenix/0`, `repo/1`, `requests/1`, `pool/1`, `vm/0` and `default/0` for building a custom list. A per-metric limit goes in the metric's reporter options: `reporter_options: [lookback: [max_series: 100]]`. A distribution resolves values from 0.01 to 60,000 in its unit, within 5%; values outside go into the end buckets, so their percentiles read as the nearest end while count, sum, min and max stay exact, and the page shows a `value_clamped` warning naming the metric. A metric with values outside that range sets its own: `reporter_options: [lookback: [range: {0.001, 60_000}]]`. Changing a distribution's range keeps its history.
 
 ## Cost
 

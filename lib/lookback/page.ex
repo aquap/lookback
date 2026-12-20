@@ -499,6 +499,21 @@ defmodule Lookback.Page do
   end
 
   # A warning's start in the configured time zone, as the charts show times.
+  # A node on an older version reports `:metric` and no `:last_seen`.
+  defp metrics_text(details) do
+    case details[:metrics] || List.wrap(details[:metric]) do
+      [] -> ""
+      names -> ": " <> Enum.join(names, ", ")
+    end
+  end
+
+  defp seen_text(%{since: since} = w, config) do
+    case Map.get(w, :last_seen, since) do
+      last when last - since < 60 -> "since #{since_text(since, config)}"
+      last -> "since #{since_text(since, config)}, last seen #{since_text(last, config)}"
+    end
+  end
+
   defp since_text(since, config) do
     utc = DateTime.from_unix!(since)
 
@@ -529,7 +544,7 @@ defmodule Lookback.Page do
       <div class="card mb-4">
         <div class="card-body small">
           <p :for={w <- @warnings} class="mb-1">
-            <code>{w.code}</code> {w.message} (since {since_text(w.since, @config)})
+            <code>{w.code}</code> {w.message}{metrics_text(w.details)} ({seen_text(w, @config)})
           </p>
         </div>
       </div>

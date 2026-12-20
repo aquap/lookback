@@ -35,6 +35,8 @@ defmodule Lookback.Upgrade do
 
     * a summary now a distribution with the same name, tag keys and unit:
       its count, sum, min and max carry over; its quantiles start empty.
+    * a distribution now with another `:range` or `:relative_error`: its
+      rows carry over as they are, quantiles included.
     * a series of a renamed metric (`@renamed`) now of the same kind and unit.
   """
   def carry_over(dir, metrics, tiers, offset \\ 0) do
@@ -50,7 +52,7 @@ defmodule Lookback.Upgrade do
 
     target = fn old ->
       case {old.kind, @renamed[{old.name, old.tags}]} do
-        {:summary, nil} ->
+        {kind, nil} when kind in [:summary, :distribution] ->
           metric = retyped[{old.name, old.tags |> Map.keys() |> Enum.sort(), old.unit}]
           metric && {metric, old.tags}
 

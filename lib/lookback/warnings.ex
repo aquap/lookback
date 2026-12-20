@@ -29,29 +29,44 @@ defmodule Lookback.Warnings do
       "events.log has markers that could not be read at boot, usually because their data holds an atom that does not exist yet; those markers are not shown"
   }
 
-  @doc "Raises `code`; returns true when it was not already active."
+  @doc """
+  Raises `code`; returns true when it was not already active. Raising an
+  active warning updates when it was last seen and adds new entries to the
+  list values of its details, such as the metrics that tripped it; other
+  details keep their first value.
+  """
   def raise(table, code, details \\ %{}) when is_map_key(@messages, code) do
-    new? = :ets.insert_new(table, {{:warning, code}, System.os_time(:second), details})
+    now = System.os_time(:second)
 
-    if new? do
-      message = @messages[code]
-      Logger.warning("Lookback #{code}: #{message} #{inspect(details)}")
+    case :ets.lookup(table, {:warning, code}) do
+      [] ->
+        :ets.insert(table, {{:warning, code}, now, now, details})
+        message = @messages[code]
+        Logger.warning("Lookback #{code}: #{message} #{inspect(details)}")
 
-      :telemetry.execute([:lookback, :warning], %{}, %{
-        code: code,
-        message: message,
-        details: details
-      })
+        :telemetry.execute([:lookback, :warning], %{}, %{
+          code: code,
+          message: message,
+          details: details
+        })
+
+        true
+
+      [{key, since, _last, old}] ->
+        :ets.insert(table, {key, since, now, Map.merge(old, details, &merge/3)})
+        false
     end
-
-    new?
   end
+
+  defp merge(_key, old, new) when is_list(old) and is_list(new), do: Enum.uniq(old ++ new)
+  defp merge(_key, old, _new), do: old
 
   def clear(table, code), do: :ets.delete(table, {:warning, code})
 
   def list(table) do
-    for {{:warning, code}, since, details} <- :ets.match_object(table, {{:warning, :_}, :_, :_}) do
-      %{code: code, message: @messages[code], since: since, details: details}
+    for {{:warning, code}, since, last, details} <-
+          :ets.match_object(table, {{:warning, :_}, :_, :_, :_}) do
+      %{code: code, message: @messages[code], since: since, last_seen: last, details: details}
     end
   end
 end
