@@ -124,10 +124,10 @@ defmodule Lookback.Events do
   @doc """
   What a boot is compared on: `fingerprint`, a SHA-256 over the sorted `{module,
   md5}` of the host's own modules; `apps`, the sorted name and version of every
-  other loaded application; and the OTP release and erts version. Only the
-  host's modules are hashed: reading a module's checksum loads it, which under
-  `mix run` would load every dependency module. Names are strings, so a later
-  boot without that application can still read the record.
+  other loaded application; and the OTP release and erts version. The checksum of
+  a module that isn't loaded is read from its file, because `module_info(:md5)`
+  would load the module and keep it in memory. Names are strings, so a later boot
+  without that application can still read the record.
   """
   def parts(app) do
     modules = Application.spec(app, :modules) || []
@@ -152,9 +152,14 @@ defmodule Lookback.Events do
   end
 
   defp md5(module) do
-    module.module_info(:md5)
-  rescue
-    UndefinedFunctionError -> nil
+    with false <- :code.is_loaded(module),
+         path when is_list(path) <- :code.which(module),
+         {:ok, {_module, md5}} <- :beam_lib.md5(path) do
+      md5
+    else
+      {:file, _} -> module.module_info(:md5)
+      _ -> nil
+    end
   end
 
   @doc """
