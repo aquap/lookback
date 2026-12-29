@@ -101,6 +101,23 @@ defmodule Lookback.EventsTest do
              )
   end
 
+  test "parts hash the host's modules as loaded ones report them, without loading any" do
+    modules = Application.spec(:ecto_sql, :modules)
+    unloaded = Enum.reject(modules, &:code.is_loaded/1)
+    assert unloaded != []
+
+    %{fingerprint: fingerprint} = Events.parts(:ecto_sql)
+    assert Enum.reject(modules, &:code.is_loaded/1) == unloaded
+
+    assert fingerprint ==
+             modules
+             |> Enum.map(&{&1, &1.module_info(:md5)})
+             |> Enum.sort()
+             |> :erlang.term_to_binary()
+             |> then(&:crypto.hash(:sha256, &1))
+             |> Base.encode16(case: :lower)
+  end
+
   test "parts list other loaded applications by name, and the OTP release" do
     parts = Events.parts(:lookback)
     :ok = :application.load({:application, :fingerprint_dep, vsn: ~c"1.2.0", modules: []})

@@ -440,6 +440,7 @@ defmodule Lookback.AcceptanceTest do
   # The browser keeps the zooms a double-click steps back through (browser
   # test); with none left, the server goes from a custom window to the range.
   test "back from a custom window goes to the default range; a marker click turns compare off" do
+    record_request()
     now = System.os_time(:second)
 
     {:ok, view, _html} =
@@ -461,6 +462,7 @@ defmodule Lookback.AcceptanceTest do
   end
 
   test "series and measure picks kept by the browser come back on mount" do
+    record_request()
     {:ok, view, _html} = live(build_conn(), "/dashboard/lookback?nav=phoenix&range=1h")
     assert_push_event view, "lookback:data", %{id: @chart}
 
@@ -472,6 +474,13 @@ defmodule Lookback.AcceptanceTest do
 
     assert_push_event view, "lookback:data", %{id: @chart} = restored
     assert Enum.all?(restored.series, &(&1.label == "all"))
+  end
+
+  # The Flusher makes a route's series after its first request, which can take
+  # longer than opening the page while Lookback is still starting.
+  defp record_request do
+    get(build_conn(), "/dashboard/lookback")
+    :sys.get_state(Lookback.Flusher)
   end
 
   # Switches a chart with several series to p50 and returns the redrawn payload;
